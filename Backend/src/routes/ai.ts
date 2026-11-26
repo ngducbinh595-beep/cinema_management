@@ -187,17 +187,30 @@ Nhiệm vụ của bạn:
 /**
  * POST /api/ai/mood-recommend
  * Body: { mood?: string, userInput?: string }
- * Trả về gợi ý phim theo cảm xúc
+ * Trả về gợi ý phim theo cảm xúc hoặc mong muốn tự do thực tế từ MySQL
  */
 router.post("/mood-recommend", async (req, res) => {
   try {
-    const { mood, userInput } = req.body as { mood?: string; userInput?: string };
+    const { mood, userInput, excludeTitles } = req.body as {
+      mood?: string;
+      userInput?: string;
+      excludeTitles?: string[];
+    };
 
-    // 1. Trả cache nếu khách đã hỏi đúng câu này trong 10 phút
-    const cacheKey = `${(mood || "").trim().toLowerCase()}|${(userInput || "").trim().toLowerCase()}`;
-    const cached = getCached(cacheKey);
-    if (cached) {
-      return res.json({ success: true, data: cached, cached: true, mood });
+    const isNegativeOrChange = /không thích|đổi|khác|chán|bỏ qua|phim khác|bộ khác/i.test(userInput || "");
+    const effectiveExcludes: string[] = Array.isArray(excludeTitles) ? [...excludeTitles] : [];
+    if (isNegativeOrChange && effectiveExcludes.length === 0) {
+      // Nếu khách phàn nàn "không thích phim này" mà chưa có danh sách loại trừ, mặc định tránh Tín hiệu từ ngày mai
+      effectiveExcludes.push("Tín hiệu từ ngày mai");
+    }
+
+    // 1. Chỉ dùng cache khi không có yêu cầu loại trừ hoặc đổi phim
+    const cacheKey = `${(mood || "").trim().toLowerCase()}|${(userInput || "").trim().toLowerCase()}|${effectiveExcludes.sort().join(",")}`;
+    if (!isNegativeOrChange && effectiveExcludes.length === 0) {
+      const cached = getCached(cacheKey);
+      if (cached) {
+        return res.json({ success: true, data: cached, cached: true, mood });
+      }
     }
 
     const moodMap: Record<string, string> = {
@@ -213,53 +226,129 @@ router.post("/mood-recommend", async (req, res) => {
       thoughtful: "trầm tư, muốn xem phim tâm lý hoặc nghệ thuật có chiều sâu",
     };
 
-    const moodDesc = mood && moodMap[mood] ? moodMap[mood] : (mood || "muốn tìm một bộ phim hay");
-    const userOpinion = userInput?.trim()
-      ? `Ý kiến & mong muốn cụ thể của khách: "${userInput.trim()}"`
-      : "Khách chưa nhập thêm yêu cầu cụ thể.";
+    // 2. Lấy danh sách phim đang chiếu thực tế từ Database
+    let activeMovies: RowDataPacket[] = [];
+    try {
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `SELECT id, title, rating, genre, duration_min, synopsis, format, ai_recommendation
+         FROM movies
+         WHERE status = 'now_showing'
+         ORDER BY is_featured DESC, id ASC`
+      );
+      activeMovies = rows;
+    } catch (dbErr) {
+      console.warn("[AI /mood-recommend] Lỗi query movies, dùng danh sách dự phòng:", dbErr);
+    }
+
+    const availableMovies = activeMovies.length > 0
+      ? activeMovies
+      : [
+          { id: 1, title: "Tín hiệu từ ngày mai", genre: "Khoa học viễn tưởng · Tâm lý", duration_min: 118, rating: "T13", synopsis: "Hành trình vượt thời gian bí ẩn và triết lý sâu sắc" },
+          { id: 2, title: "Qua miền ký ức", genre: "Khoa học viễn tưởng · Tâm lý", duration_min: 106, rating: "T13", synopsis: "Chuyến du hành vào những tầng ký ức sâu thẳm" },
+          { id: 3, title: "Chuyến tàu bình minh", genre: "Phiêu lưu · Cảm động", duration_min: 112, rating: "P", synopsis: "Hành trình kỳ diệu trên chuyến tàu xuyên mây" },
+          { id: 4, title: "Thành phố không ngủ", genre: "Hành động · Giật gân", duration_min: 124, rating: "T18", synopsis: "Rượt đuổi nghẹt thở trong màn đêm đô thị" },
+          { id: 5, title: "Khu rừng biết nói", genre: "Hoạt hình · Gia đình", duration_min: 95, rating: "P", synopsis: "Hình ảnh thiên nhiên thơ mộng chữa lành tâm hồn" },
+          { id: 6, title: "Mùa hè ở lại", genre: "Tình cảm · Lãng mạn", duration_min: 102, rating: "T13", synopsis: "Thanh xuân trong trẻo bên bờ biển ngập nắng" },
+        ] as any[];
+
+    const movieListStr = availableMovies
+      .map((m, idx) => `${idx + 1}. "${m.title}" (${m.genre} · ${m.duration_min} phút · ${m.rating}) - ${m.synopsis || m.ai_recommendation || ""}`)
+      .join("\n");
+
+    let userRequirementDesc = "";
+    if (userInput?.trim() && mood?.trim()) {
+      const moodDesc = moodMap[mood] || mood;
+      userRequirementDesc = `- Cảm xúc lựa chọn: "${moodDesc}"\n- Mong muốn / ý kiến cụ thể của khách: "${userInput.trim()}"\n👉 Bạn hãy kết hợp cả cảm xúc và mong muốn cụ thể để phân tích và đề xuất phim.`;
+    } else if (userInput?.trim() && !mood?.trim()) {
+      userRequirementDesc = `- Khách hàng KHÔNG chọn chủ đề cảm xúc cố định nào, mà đưa ra mong muốn cụ thể: "${userInput.trim()}"\n👉 QUAN TRỌNG: Bạn hãy phân tích thực chất mong muốn, bối cảnh và ý thích của khách hàng từ câu trên (không bị gò bó bởi chủ đề có sẵn nào) để chọn 1 bộ phim phù hợp nhất trong danh sách phim đang chiếu.`;
+    } else if (mood?.trim() && !userInput?.trim()) {
+      const moodDesc = moodMap[mood] || mood;
+      userRequirementDesc = `- Cảm xúc / tâm trạng lựa chọn: "${moodDesc}". Khách hàng chưa nhập thêm yêu cầu cụ thể.`;
+    } else {
+      userRequirementDesc = `- Khách hàng muốn AI tự do tư vấn bộ phim hay nhất, được đánh giá cao nhất và phù hợp nhất để xem tối nay tại rạp.`;
+    }
+
+    if (effectiveExcludes.length > 0) {
+      userRequirementDesc += `\n\n⛔ ĐẶC BIỆT LƯU Ý: Khách hàng ĐÃ XEM / KHÔNG THÍCH hoặc YÊU CẦU ĐỔI các phim sau: [${effectiveExcludes.map(t => `"${t}"`).join(", ")}].
+TUYỆT ĐỐI KHÔNG ĐƯỢC ĐỀ XUẤT LẠI bất kỳ phim nào trong danh sách loại trừ này!
+BẮT BUỘC CHỌN 1 BỘ PHIM KHÁC BIỆT thuộc thể loại khác trong danh sách phim đang chiếu.`;
+    }
 
     const prompt = `Bạn là trợ lý AI chuyên gia điện ảnh cao cấp tại rạp Cinema Management.
-Khách hàng đang tìm kiếm gợi ý phim:
-- Cảm xúc / tâm trạng lựa chọn: "${moodDesc}"
-- ${userOpinion}
+Yêu cầu của khách hàng:
+${userRequirementDesc}
 
-Danh sách các phim hiện đang chiếu độc quyền tại Cinema Management (BẠN BẮT BUỘC CHỌN 1 BỘ PHIM PHÙ HỢP NHẤT TRONG DANH SÁCH NÀY):
-1. Tín hiệu từ ngày mai (Khoa học viễn tưởng · 118 phút) - Hành trình vượt thời gian đầy bí ẩn, kỹ xảo vũ trụ đỉnh cao chuẩn Dolby Atmos, triết lý sâu sắc.
-2. Qua miền ký ức (Khoa học viễn tưởng / Tâm lý · 106 phút) - Chuyến du hành vào những tầng ký ức sâu thẳm, âm nhạc xúc động, giàu tính nghệ thuật.
-3. Chuyến tàu bình minh (Phiêu lưu / Cảm động · 112 phút) - Chuyến tàu xuyên mây qua những dãy núi hùng vĩ, khơi gợi khát khao tuổi trẻ và ước mơ.
-4. Thành phố không ngủ (Hành động / Giật gân · 124 phút) - Tiết tấu dồn dập, rượt đuổi nghẹt thở trong màn đêm đô thị, twist liên tục.
-5. Khu rừng biết nói (Hoạt hình / Gia đình · 95 phút) - Hình ảnh thiên nhiên thơ mộng, âm nhạc êm dịu giúp giải tỏa mọi căng thẳng sau ngày dài.
-6. Mùa hè ở lại (Tình cảm / Lãng mạn · 102 phút) - Giai điệu thanh xuân trong trẻo bờ biển ngập nắng vàng, dịu êm và đong đầy rung động chân thành.
+Danh sách các phim hiện đang chiếu thực tế tại Cinema Management:
+${movieListStr}
 
-Hãy chọn phim thích hợp nhất với tâm trạng và ý kiến của khách. matchScore là số nguyên 92-99.`;
+Hãy chọn phim thích hợp nhất với mong muốn và ý kiến thực tế của khách (KHÔNG ĐƯỢC chọn phim nằm trong danh sách loại trừ):
+- title: Tên chính xác của bộ phim được chọn trong danh sách trên
+- genre: Thể loại và thời lượng của phim
+- matchScore: Số nguyên từ 92 đến 99 thể hiện độ tương thích
+- aiReply: Câu phản hồi thân thiện, nhiệt tình bằng Tiếng Việt (khoảng 2-3 câu), trực tiếp trả lời vào mong muốn của khách (nếu khách chê phim trước, hãy xin lỗi khéo léo và giải thích vì sao phim mới này sẽ làm khách hài lòng)
+- reason: Phân tích điện ảnh sâu sắc, chỉ rõ lý do vì sao bộ phim đó là lựa chọn lý tưởng.`;
 
-    // 2. Gọi Gemini với JSON schema — nhanh hơn, không cần parse code fence
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      config: {
-        temperature: 0.6,
-        maxOutputTokens: 500,
-        responseMimeType: "application/json",
-        responseSchema: MOOD_SCHEMA,
-      },
-    });
+    // 3. Gọi Gemini với JSON schema (có bọc try/catch chống sập khi Google API quá tải)
+    let responseText = "";
+    try {
+      const response = await ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        config: {
+          temperature: 0.7,
+          maxOutputTokens: 600,
+          responseMimeType: "application/json",
+          responseSchema: MOOD_SCHEMA,
+        },
+      });
+      responseText = response.text || "";
+    } catch (apiErr) {
+      console.warn("[AI /mood-recommend] Gemini API tạm thời bận hoặc quá tải, chuyển sang thuật toán thông minh:", apiErr);
+    }
 
     let resultData: MoodRecommendation;
     try {
-      resultData = JSON.parse(response.text || "{}") as MoodRecommendation;
+      resultData = JSON.parse(responseText || "{}") as MoodRecommendation;
       if (!resultData?.title) throw new Error("missing title");
     } catch {
-      // Fallback nếu model trả JSON không hợp lệ
-      resultData = FALLBACK_RECOMMENDATION;
+      resultData = {} as any;
     }
 
-    setCached(cacheKey, resultData);
+    // Nếu kết quả trả về vô tình vẫn trùng phim trong danh sách loại trừ, tự động chuyển sang phim hợp lệ khác
+    const isExcluded = effectiveExcludes.some(
+      (ex) => ex.toLowerCase() === (resultData.title || "").toLowerCase()
+    );
+
+    if (!resultData.title || isExcluded) {
+      // Tìm phim hợp lệ chưa bị loại trừ
+      const remainingMovies = availableMovies.filter(
+        (m) => !effectiveExcludes.some((ex) => ex.toLowerCase() === m.title.toLowerCase())
+      );
+      const chosen = remainingMovies.length > 0 ? remainingMovies[0] : availableMovies[1] || availableMovies[0];
+
+      const text = (userInput || "").toLowerCase();
+      let customReply = `AI đã lắng nghe phản hồi của bạn! Đây là tác phẩm "${chosen.title}" hoàn toàn mới và rất được yêu thích tại rạp tối nay!`;
+      if (isNegativeOrChange) {
+        customReply = `Rất tiếc vì gợi ý trước chưa hợp gu của bạn! Cinema AI đã chọn ngay tác phẩm "${chosen.title}" với phong cách hoàn toàn khác biệt để bạn thưởng thức trọn vẹn tối nay!`;
+      }
+
+      resultData = {
+        title: chosen.title,
+        genre: `${chosen.genre} · ${chosen.duration_min} phút`,
+        matchScore: 96,
+        aiReply: customReply,
+        reason: chosen.synopsis || "Tác phẩm điện ảnh đặc sắc với kịch bản hấp dẫn và hiệu ứng hình ảnh âm thanh chuẩn quốc tế.",
+      };
+    }
+
+    if (!isNegativeOrChange && effectiveExcludes.length === 0) {
+      setCached(cacheKey, resultData);
+    }
 
     return res.json({
       success: true,
       data: resultData,
-      recommendation: response.text,
+      recommendation: responseText,
       mood,
     });
   } catch (err) {
