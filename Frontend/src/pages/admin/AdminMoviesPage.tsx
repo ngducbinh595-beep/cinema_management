@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { COMING_SOON_MOVIES, NOW_SHOWING_MOVIES } from "@/constants"
+import { getYouTubeThumbnail, isValidTrailerUrl } from "@/lib/trailer"
 import {
     movieService,
     type AdminMovie,
@@ -62,6 +63,7 @@ export const AdminMoviesPage = () => {
     const [formRating, setFormRating] = useState<MovieRating>("T13")
     const [formStatus, setFormStatus] = useState<MovieStatus>("now_showing")
     const [formPosterUrl, setFormPosterUrl] = useState("")
+    const [formTrailerUrl, setFormTrailerUrl] = useState("")
 
     // Xóa phim
     const [deleteTarget, setDeleteTarget] = useState<AdminMovie | null>(null)
@@ -78,6 +80,7 @@ export const AdminMoviesPage = () => {
         setFormRating(movie?.rating ?? "T13")
         setFormStatus(movie?.status ?? "now_showing")
         setFormPosterUrl(movie?.poster_url ?? "")
+        setFormTrailerUrl(movie?.trailer_url ?? "")
         setNotice(null)
     }
 
@@ -117,6 +120,7 @@ export const AdminMoviesPage = () => {
         setFormRating("T13")
         setFormStatus("coming_soon")
         setFormPosterUrl("")
+        setFormTrailerUrl("")
         setNotice(null)
         setError(null)
     }
@@ -133,6 +137,10 @@ export const AdminMoviesPage = () => {
             setError("Thời lượng phải là số phút từ 1 đến 600.")
             return
         }
+        if (!isValidTrailerUrl(formTrailerUrl)) {
+            setError("Link trailer không hợp lệ (chỉ hỗ trợ đường dẫn http/https dưới 500 ký tự).")
+            return
+        }
 
         setIsSaving(true)
         setError(null)
@@ -146,6 +154,7 @@ export const AdminMoviesPage = () => {
             rating: formRating,
             status: formStatus,
             poster_url: formPosterUrl.trim(),
+            trailer_url: formTrailerUrl.trim(),
         }
 
         const res = isCreating
@@ -497,6 +506,26 @@ export const AdminMoviesPage = () => {
                                         value={formPosterUrl}
                                         onChange={(e) => setFormPosterUrl(e.target.value)}
                                     />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="m-trailer">Link Trailer YouTube (tùy chọn)</Label>
+                                    <Input
+                                        id="m-trailer"
+                                        type="url"
+                                        placeholder="https://www.youtube.com/watch?v=... hoặc https://youtu.be/..."
+                                        value={formTrailerUrl}
+                                        onChange={(e) => setFormTrailerUrl(e.target.value)}
+                                    />
+                                    {getYouTubeThumbnail(formTrailerUrl) && (
+                                        <div className="mt-1.5 overflow-hidden rounded-xl border border-[#243041] bg-[#0d141e]">
+                                            <img
+                                                src={getYouTubeThumbnail(formTrailerUrl)!}
+                                                alt="Preview trailer"
+                                                className="h-24 w-full object-cover"
+                                            />
+                                        </div>
+                                    )}
                                 </div>
 
                                 {notice && (

@@ -8,7 +8,7 @@ import { BookingModal } from "@/components/common/BookingModal"
 
 export interface MainLayoutContextType {
   openBooking: (movieTitle?: string, cinema?: string, date?: string) => void
-  openTrailer: (movieTitle?: string) => void
+  openTrailer: (movieTitle?: string, trailerUrl?: string | null) => void
   openAIModal: () => void
   showToast: (msg: string) => void
 }
@@ -19,6 +19,7 @@ export const MainLayout = () => {
   const [isAIModalOpen, setIsAIModalOpen] = useState(false)
   const [isBookingOpen, setIsBookingOpen] = useState(false)
   const [activeMovie, setActiveMovie] = useState("Tín hiệu từ ngày mai")
+  const [activeTrailerUrl, setActiveTrailerUrl] = useState<string | null>(null)
   const [activeCinema, setActiveCinema] = useState("Cinema Nguyễn Du")
   const [activeDate, setActiveDate] = useState("24/10/2026")
   const [toastMessage, setToastMessage] = useState<string | null>(null)
@@ -43,8 +44,9 @@ export const MainLayout = () => {
     setIsBookingOpen(true)
   }
 
-  const openTrailer = (movieTitle?: string) => {
+  const openTrailer = (movieTitle?: string, trailerUrl?: string | null) => {
     if (movieTitle) setActiveMovie(movieTitle)
+    setActiveTrailerUrl(trailerUrl ?? null)
     setIsTrailerOpen(true)
   }
 
@@ -102,6 +104,7 @@ export const MainLayout = () => {
         isOpen={isTrailerOpen}
         onClose={() => setIsTrailerOpen(false)}
         movieTitle={activeMovie}
+        trailerUrl={activeTrailerUrl}
       />
 
       <AIMoodModal
