@@ -14,6 +14,7 @@ export interface Movie {
   format?: string
   ratingDescription?: string
   trailerThumbnail?: string
+  trailerUrl?: string
   trailerDuration?: string
   aiRecommendation?: string
 }

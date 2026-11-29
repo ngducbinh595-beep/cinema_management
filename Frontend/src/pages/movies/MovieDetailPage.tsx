@@ -15,6 +15,8 @@ import { FavoriteButton } from "@/components/common/FavoriteButton"
 import { NOW_SHOWING_MOVIES, COMING_SOON_MOVIES } from "@/constants"
 import { useFavorites } from "@/hooks/useFavorites"
 import { bookingService, type ShowtimeSlotInfo } from "@/services/booking.service"
+import { movieService } from "@/services/movie.service"
+import { getYouTubeThumbnail } from "@/lib/trailer"
 import type { MainLayoutContextType } from "@/layouts/MainLayout"
 import type { Movie } from "@/types"
 
@@ -58,6 +60,29 @@ export const MovieDetailPage = () => {
   const allMovies: Movie[] = [...NOW_SHOWING_MOVIES, ...COMING_SOON_MOVIES]
   const movie: Movie =
     allMovies.find((m) => m.id === id) || NOW_SHOWING_MOVIES[0]
+
+  const [dbTrailerUrl, setDbTrailerUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    movieService
+      .getMovies()
+      .then((res) => {
+        if (cancelled || !res.success || !Array.isArray(res.data)) return
+        const found = res.data.find(
+          (m) => String(m.id) === String(id) || m.title === movie.title
+        )
+        setDbTrailerUrl(found?.trailer_url ?? null)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [id, movie.title])
+
+  const activeTrailerUrl = dbTrailerUrl || movie.trailerUrl || null
+  const trailerPreviewSrc =
+    getYouTubeThumbnail(activeTrailerUrl) || movie.trailerThumbnail || movie.poster
 
   const [selectedDate, setSelectedDate] = useState<DateOption>(DATE_OPTIONS[2])
   const [showtimeSlots, setShowtimeSlots] = useState<
@@ -272,11 +297,11 @@ export const MovieDetailPage = () => {
         <div className="flex flex-col gap-5 lg:col-span-4">
           <div>
             <div
-              onClick={() => openTrailer(movie.title)}
+              onClick={() => openTrailer(movie.title, activeTrailerUrl)}
               className="group relative aspect-video w-full cursor-pointer overflow-hidden rounded-2xl border border-[#1f2c3d] bg-[#121923] shadow-xl"
             >
               <img
-                src={movie.trailerThumbnail || movie.poster}
+                src={trailerPreviewSrc}
                 alt={`Trailer ${movie.title}`}
                 className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
               />
