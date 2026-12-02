@@ -56,6 +56,11 @@ export const movieService = {
     return apiRequest<AdminMovie[]>("/movies");
   },
 
+  /** Chi tiết 1 phim theo ID (công khai) */
+  async getMovieById(id: string | number): Promise<ApiResponse<AdminMovie>> {
+    return apiRequest<AdminMovie>(`/movies/${id}`);
+  },
+
   /** Admin: thêm phim mới */
   async createMovie(payload: MoviePayload): Promise<MovieMutationResponse> {
     return apiRequest<AdminMovie>("/movies", {
