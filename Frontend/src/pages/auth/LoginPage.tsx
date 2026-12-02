@@ -45,8 +45,8 @@ export const LoginPage = () => {
       // Đăng nhập thành công (Backend đã đối chiếu đúng trong MySQL)
       showToast(res.message || "Đăng nhập thành công!")
 
-      // Phân quyền điều hướng
-      if (res.user.role === "admin") {
+      // Phân quyền điều hướng theo Role (Admin & Manager vào /admin, Customer vào /homepage)
+      if (res.user.role === "admin" || res.user.role === "manager") {
         navigate("/admin")
       } else {
         navigate("/homepage")
