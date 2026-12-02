@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Link, useNavigate, useOutletContext } from "react-router-dom"
+import { Link, useLocation, useNavigate, useOutletContext } from "react-router-dom"
 import { Eye, EyeOff, LogIn, Lock, User, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +9,7 @@ import type { MainLayoutContextType } from "@/layouts/MainLayout"
 
 export const LoginPage = () => {
   const navigate = useNavigate()
+  const location = useLocation()
   const { showToast } = useOutletContext<MainLayoutContextType>()
 
   // 1. Quản lý dữ liệu người dùng nhập bằng useState
@@ -45,11 +46,18 @@ export const LoginPage = () => {
       // Đăng nhập thành công (Backend đã đối chiếu đúng trong MySQL)
       showToast(res.message || "Đăng nhập thành công!")
 
-      // Phân quyền điều hướng theo Role (Admin & Manager vào /admin, Customer vào /homepage)
+      // Phân quyền điều hướng theo Role (Admin & Manager vào /admin, Customer quay lại trang trước hoặc /homepage)
       if (res.user.role === "admin" || res.user.role === "manager") {
         navigate("/admin")
       } else {
-        navigate("/homepage")
+        const fromState = (location.state as { from?: { pathname?: string; search?: string } | string } | null)?.from
+        const returnTo =
+          typeof fromState === "string"
+            ? fromState
+            : fromState?.pathname
+              ? `${fromState.pathname}${fromState.search || ""}`
+              : "/homepage"
+        navigate(returnTo, { replace: true })
       }
     } catch (error) {
       console.error("Lỗi đăng nhập:", error)

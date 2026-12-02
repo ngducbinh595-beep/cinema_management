@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { CINEMAS } from "@/constants"
+import { authService } from "@/services/auth.service"
 
 export const AdminLayout = () => {
   const location = useLocation()
@@ -22,14 +23,8 @@ export const AdminLayout = () => {
   const [isCinemaDropdownOpen, setIsCinemaDropdownOpen] = useState(false)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
 
-  // Lấy thông tin tài khoản hiện tại từ localStorage
-  const savedUserStr = localStorage.getItem("user")
-  let currentUser: { name?: string; email?: string; role?: string } | null = null
-  try {
-    currentUser = savedUserStr ? JSON.parse(savedUserStr) : null
-  } catch {
-    currentUser = null
-  }
+  // Lấy thông tin tài khoản hiện tại từ authService
+  const currentUser = authService.getCurrentUser()
 
   const isSuperAdmin = currentUser?.role === "admin"
   const isManager = currentUser?.role === "manager"
@@ -199,7 +194,7 @@ export const AdminLayout = () => {
           <Link
             to="/login"
             onClick={() => {
-              localStorage.removeItem("user")
+              authService.logout()
               closeMobileMenu()
             }}
             className="flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs text-[#ff8e8e] hover:bg-[#201313] transition-colors"

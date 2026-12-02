@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, useLocation } from "react-router-dom"
 import { Star, Loader2, Trash2, BadgeCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { authService } from "@/services/auth.service"
+import { authService, type UserProfile } from "@/services/auth.service"
 import {
   reviewService,
   type MovieReview,
@@ -50,9 +50,22 @@ function StarsRow({ value, size = "size-4" }: { value: number; size?: string }) 
 }
 
 export const ReviewSection = ({ movieId, movieTitle, onNotify }: ReviewSectionProps) => {
-  const user = authService.getCurrentUser()
-  const isLoggedIn = Boolean(user?.id)
-  const isCustomer = user?.role === "customer"
+  const location = useLocation()
+  const [user, setUser] = useState<UserProfile | null>(() => authService.getCurrentUser())
+
+  useEffect(() => {
+    const syncUser = () => setUser(authService.getCurrentUser())
+    syncUser()
+    window.addEventListener("auth-changed", syncUser)
+    window.addEventListener("storage", syncUser)
+    return () => {
+      window.removeEventListener("auth-changed", syncUser)
+      window.removeEventListener("storage", syncUser)
+    }
+  }, [])
+
+  const isLoggedIn = Boolean(user && (user.id || authService.getToken()))
+  const isCustomer = Boolean(user && (!user.role || user.role === "customer"))
 
   const [reviews, setReviews] = useState<MovieReview[]>([])
   const [summary, setSummary] = useState<ReviewSummary>(EMPTY_SUMMARY)
@@ -171,10 +184,17 @@ export const ReviewSection = ({ movieId, movieTitle, onNotify }: ReviewSectionPr
       <div className="mt-6 grid gap-8 lg:grid-cols-12">
         {/* Tổng quan điểm */}
         <div className="lg:col-span-4">
-          <div className="flex items-end gap-3">
-            <span className="text-5xl font-black leading-none text-white">
-              {summary.total > 0 ? summary.average.toFixed(1) : "–"}
-            </span>
+          <div className="flex h-12 items-end gap-2.5">
+            {summary.total > 0 ? (
+              <span className="text-5xl font-black leading-none text-white">
+                {summary.average.toFixed(1)}
+              </span>
+            ) : (
+              <span
+                aria-label="Chưa có điểm"
+                className="mb-3 inline-block h-[2px] w-6 rounded-full bg-[#9ba9ba]"
+              />
+            )}
             <span className="pb-1 text-sm text-[#9ba9ba]">/ 5</span>
           </div>
           <div className="mt-2 flex items-center gap-2">
@@ -205,7 +225,11 @@ export const ReviewSection = ({ movieId, movieTitle, onNotify }: ReviewSectionPr
           {/* Form gửi đánh giá */}
           {!isLoggedIn ? (
             <div className="rounded-xl border border-[#243041] bg-[#16202c] p-4 text-sm text-[#9ba9ba]">
-              <Link to="/login" className="font-bold text-[#caef6b] hover:underline">
+              <Link
+                to="/login"
+                state={{ from: location }}
+                className="font-bold text-[#caef6b] hover:underline"
+              >
                 Đăng nhập
               </Link>{" "}
               để chấm điểm và viết nhận xét về phim này.

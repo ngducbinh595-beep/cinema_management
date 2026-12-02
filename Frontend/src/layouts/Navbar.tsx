@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { NAV_LINKS } from "@/constants"
+import { authService, type UserProfile } from "@/services/auth.service"
 
 interface NavbarProps {
   onOpenAIModal?: () => void
@@ -25,34 +26,26 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenAIModal }) => {
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  // Đọc thông tin người dùng từ localStorage để xác định quyền
-  const [currentUser, setCurrentUser] = useState<{
-    name: string
-    email: string
-    role: "admin" | "manager" | "customer"
-    points?: number
-  } | null>(() => {
-    try {
-      const saved = localStorage.getItem("user")
-      return saved ? JSON.parse(saved) : null
-    } catch {
-      return null
-    }
-  })
+  // Đọc thông tin người dùng từ authService để xác định quyền
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
+    authService.getCurrentUser()
+  )
 
   // Tự động đồng bộ quyền người dùng khi chuyển trang hoặc đăng nhập/đăng xuất
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("user")
-      setCurrentUser(saved ? JSON.parse(saved) : null)
-    } catch {
-      setCurrentUser(null)
+    const syncUser = () => setCurrentUser(authService.getCurrentUser())
+    syncUser()
+    window.addEventListener("auth-changed", syncUser)
+    window.addEventListener("storage", syncUser)
+    return () => {
+      window.removeEventListener("auth-changed", syncUser)
+      window.removeEventListener("storage", syncUser)
     }
   }, [location.pathname])
 
   // Xử lý đăng xuất
   const handleLogout = () => {
-    localStorage.removeItem("user")
+    authService.logout()
     setCurrentUser(null)
     setIsAccountMenuOpen(false)
   }

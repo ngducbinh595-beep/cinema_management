@@ -25,6 +25,35 @@ export interface RegisterParams {
   password: string;
 }
 
+interface JwtTokenPayload {
+  id?: number;
+  email?: string;
+  role?: "admin" | "manager" | "customer";
+  exp?: number;
+}
+
+function decodeTokenPayload(token: string): JwtTokenPayload | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const json = decodeURIComponent(
+      atob(padded)
+        .split("")
+        .map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
+        .join("")
+    );
+    const payload = JSON.parse(json) as JwtTokenPayload;
+    if (payload.exp && payload.exp * 1000 < Date.now()) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
 // Service quản lý các kết nối API xác thực (Đăng nhập / Đăng ký / Phiên làm việc)
 export const authService = {
   // Gửi thông tin Đăng nhập sang Backend (/api/auth/login)
@@ -36,24 +65,29 @@ export const authService = {
 
     // Nếu đăng nhập thành công từ Backend, lưu thông tin và token vào localStorage
     if (res.success && res.user) {
-      authService.saveUser(res.user);
       if (res.token) {
         localStorage.setItem("token", res.token);
       }
+      authService.saveUser(res.user);
     }
 
     return res;
   },
 
   // 2. Gửi thông tin Đăng ký sang Backend (/api/auth/register)
-  async register(params: RegisterParams): Promise<ApiResponse<{ id: number; name: string; email: string }>> {
-    const res = await apiRequest<{ id: number; name: string; email: string }>("/auth/register", {
+  async register(params: RegisterParams): Promise<ApiResponse<UserProfile>> {
+    const res = await apiRequest<UserProfile>("/auth/register", {
       method: "POST",
       body: JSON.stringify(params),
     });
 
-    if (res.success && res.token) {
-      localStorage.setItem("token", res.token);
+    if (res.success) {
+      if (res.token) {
+        localStorage.setItem("token", res.token);
+      }
+      if (res.user) {
+        authService.saveUser(res.user);
+      }
     }
 
     return res;
@@ -62,13 +96,36 @@ export const authService = {
   // 3. Lưu thông tin người dùng vào localStorage
   saveUser(user: UserProfile) {
     localStorage.setItem("user", JSON.stringify(user));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("auth-changed"));
+    }
   },
 
-  // Lấy thông tin người dùng đang đăng nhập từ localStorage
+  // Lấy thông tin người dùng đang đăng nhập từ localStorage (tự khôi phục id/role từ JWT nếu thiếu)
   getCurrentUser(): UserProfile | null {
     try {
       const saved = localStorage.getItem("user");
-      return saved ? JSON.parse(saved) : null;
+      if (!saved) return null;
+
+      const parsed = JSON.parse(saved) as UserProfile | null;
+      if (!parsed) return null;
+
+      if (!parsed.id || !parsed.role) {
+        const token = localStorage.getItem("token");
+        const payload = token ? decodeTokenPayload(token) : null;
+        if (payload?.id) {
+          const repaired: UserProfile = {
+            ...parsed,
+            id: parsed.id ?? payload.id,
+            role: parsed.role || payload.role || "customer",
+            email: parsed.email || payload.email || "",
+          };
+          localStorage.setItem("user", JSON.stringify(repaired));
+          return repaired;
+        }
+      }
+
+      return parsed;
     } catch {
       return null;
     }
@@ -83,5 +140,8 @@ export const authService = {
   logout() {
     localStorage.removeItem("user");
     localStorage.removeItem("token");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("auth-changed"));
+    }
   },
 };

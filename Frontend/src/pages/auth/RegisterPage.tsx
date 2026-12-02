@@ -88,7 +88,7 @@ export const RegisterPage = () => {
       }
 
       // Đăng ký thành công -> Tự động đăng nhập người dùng vào phiên
-      const newUser = {
+      const newUser = res.user ?? {
         id: res.data?.id,
         name: fullName.trim(),
         email: email.trim().toLowerCase(),
