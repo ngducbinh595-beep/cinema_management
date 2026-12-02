@@ -203,7 +203,7 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative w-full max-w-xl max-h-[92vh] flex flex-col rounded-2xl border border-[#2b442e] bg-[#0d1610] shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl border border-[#2b442e] bg-[#0d1610] shadow-2xl overflow-hidden">
         {/* Glow hiệu ứng nền */}
         <div className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-[#caef6b]/15 blur-2xl" />
 
@@ -268,11 +268,10 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => handleToggleMood(m.label)}
-                    className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-semibold transition-all cursor-pointer ${
-                      isSelected
+                    className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-semibold transition-all cursor-pointer ${isSelected
                         ? "border-[#caef6b] bg-[#1d3521] text-white shadow-[0_0_12px_rgba(202,239,107,0.25)] ring-1 ring-[#caef6b]"
                         : "border-[#1e3423] bg-[#122015] text-[#9ba9ba] hover:border-[#2f5336] hover:text-white"
-                    }`}
+                      }`}
                   >
                     <span className="text-base">{m.icon}</span>
                     <span className="truncate">{m.label}</span>
