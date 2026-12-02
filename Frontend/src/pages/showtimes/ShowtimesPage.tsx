@@ -92,7 +92,7 @@ export const ShowtimesPage = () => {
       : CINEMAS[0] || "Cinema Nguyễn Du"
 
   const [selectedCinema, setSelectedCinema] = useState(initialCinema)
-  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date(2026, 9, 24))
+  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date())
   const [selectedFormat, setSelectedFormat] = useState("all")
   const [searchQuery, setSearchQuery] = useState("")
   const [slotsByMovie, setSlotsByMovie] = useState<Record<string, CinemaScheduleSlot[]>>({})
@@ -186,7 +186,7 @@ export const ShowtimesPage = () => {
 
   const handleResetFilters = () => {
     setSelectedCinema(CINEMAS[0] || "Cinema Nguyễn Du")
-    setSelectedDate(new Date(2026, 9, 24))
+    setSelectedDate(new Date())
     setSelectedFormat("all")
     setSearchQuery("")
   }
@@ -223,7 +223,7 @@ export const ShowtimesPage = () => {
       </div>
 
       {/* Interactive Filter Bar */}
-      <div className="mb-8 rounded-2xl border border-[#243041] bg-[#121923]/95 p-4 shadow-xl backdrop-blur-xl sm:p-5">
+      <div className="relative z-20 mb-8 rounded-2xl border border-[#243041] bg-[#121923]/95 p-4 shadow-xl backdrop-blur-xl sm:p-5">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
           <div className="lg:col-span-4">
             <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#9ba9ba]">
@@ -257,6 +257,7 @@ export const ShowtimesPage = () => {
               value={selectedDate}
               onChange={(d) => setSelectedDate(d)}
               placeholder="Chọn ngày chiếu"
+              minDate={null}
               className="h-[40px] text-xs font-semibold"
             />
           </div>
