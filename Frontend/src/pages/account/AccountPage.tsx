@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Sparkles, Eye, EyeOff, Lock, Loader2 } from "lucide-react"
 import { DatePicker } from "@/components/ui/date-picker"
 import { userService } from "@/services/user.service"
@@ -138,7 +138,48 @@ export const AccountPage = () => {
     // Loading states
     const [isSavingInfo, setIsSavingInfo] = useState(false)
     const [isUpdatingPassword, setIsUpdatingPassword] = useState(false)
-    const membership = getMembershipTier(savedUser?.points ?? 120)
+    const [points, setPoints] = useState<number>(Number(savedUser?.points ?? 0))
+    const [ticketsWatched, setTicketsWatched] = useState<number>(Number(savedUser?.tickets_watched ?? 0))
+    const membership = getMembershipTier(points)
+
+    // Tải thông tin mới nhất (điểm tích lũy & số vé đã xem) trực tiếp từ Database
+    useEffect(() => {
+        if (!savedUser?.id) return
+        let cancelled = false
+
+        userService
+            .getProfile(Number(savedUser.id))
+            .then((res) => {
+                if (cancelled || !res.success || !res.user) return
+                const fresh = res.user
+                setFullName(fresh.name || "")
+                setEmail(fresh.email || "")
+                setPhoneNumber(fresh.phone || "")
+                if (fresh.date_of_birth) {
+                    setDob(String(fresh.date_of_birth).slice(0, 10))
+                }
+                const freshPoints = Number(fresh.points ?? 0)
+                const freshTickets = Number(fresh.tickets_watched ?? 0)
+                setPoints(freshPoints)
+                setTicketsWatched(freshTickets)
+
+                const syncedUser = {
+                    ...savedUser,
+                    name: fresh.name,
+                    email: fresh.email,
+                    phone: fresh.phone,
+                    date_of_birth: fresh.date_of_birth,
+                    points: freshPoints,
+                    tickets_watched: freshTickets,
+                }
+                localStorage.setItem("user", JSON.stringify(syncedUser))
+            })
+            .catch(() => {})
+
+        return () => {
+            cancelled = true
+        }
+    }, [savedUser?.id])
 
     const handleSaveInfo = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -180,12 +221,18 @@ export const AccountPage = () => {
             })
 
             if (res.success && res.user) {
+                const freshPoints = Number(res.user.points ?? points)
+                const freshTickets = Number(res.user.tickets_watched ?? ticketsWatched)
+                setPoints(freshPoints)
+                setTicketsWatched(freshTickets)
                 const updatedUser = {
                     ...savedUser,
                     name: res.user.name,
                     email: res.user.email,
                     phone: res.user.phone,
                     date_of_birth: res.user.date_of_birth || normalizedDob,
+                    points: freshPoints,
+                    tickets_watched: freshTickets,
                 }
                 localStorage.setItem("user", JSON.stringify(updatedUser))
                 window.dispatchEvent(new Event("auth-changed"))
@@ -285,11 +332,11 @@ export const AccountPage = () => {
                             </p>
                             <div className="pt-1 flex items-center gap-4 text-xs font-semibold text-white">
                                 <span>
-                                    <strong className="text-[#caef6b]">8</strong> vé đã xem
+                                    <strong className="text-[#caef6b]">{ticketsWatched}</strong> vé đã xem
                                 </span>
                                 <span>•</span>
                                 <span>
-                                    <strong className="text-[#caef6b]">{savedUser?.points ?? 120}</strong> điểm tích lũy
+                                    <strong className="text-[#caef6b]">{points}</strong> điểm tích lũy
                                 </span>
                             </div>
                         </div>

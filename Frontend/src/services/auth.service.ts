@@ -8,6 +8,7 @@ export interface UserProfile {
   date_of_birth?: string | null;
   role: "admin" | "manager" | "customer";
   points?: number;
+  tickets_watched?: number;
   last_login?: string | null;
   avatar_url?: string;
 }

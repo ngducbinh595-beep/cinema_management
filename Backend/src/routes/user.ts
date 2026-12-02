@@ -51,6 +51,50 @@ userRouter.get("/", authenticateToken, requireAdmin, async (_req, res) => {
   }
 });
 
+// [GET] /api/users/profile/:id - Lấy thông tin tài khoản mới nhất (kèm số vé đã xem & điểm tích lũy từ MySQL)
+userRouter.get("/profile/:id", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "ID tài khoản không hợp lệ!",
+      });
+    }
+
+    const user = await findUserById(id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy thông tin tài khoản!",
+      });
+    }
+
+    return res.json({
+      success: true,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone || "",
+        date_of_birth: user.date_of_birth || null,
+        role: user.role || "customer",
+        status: user.status || "active",
+        points: Number(user.points ?? 0),
+        tickets_watched: Number(user.tickets_watched ?? 0),
+        last_login: user.last_login || null,
+        created_at: user.created_at,
+      },
+    });
+  } catch (error) {
+    console.error("Lỗi lấy thông tin hồ sơ:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Lỗi máy chủ khi tải thông tin cá nhân!",
+    });
+  }
+});
+
 // [PUT] /api/users/profile - Cập nhật thông tin cá nhân (Họ tên, SĐT, Email, Ngày sinh) vào MySQL
 userRouter.put("/profile", async (req, res) => {
   try {
