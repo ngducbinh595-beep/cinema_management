@@ -18,6 +18,88 @@ function getMembershipTier(points: number = 0) {
     return { name: "Thành viên Đồng", badge: "border-[#b45309] bg-[#451a03] text-[#fdba74]" }
 }
 
+const FULL_NAME_REGEX = /^[\p{L}\s]+$/u
+const PHONE_REGEX = /^0[0-9]{9}$/
+
+function parseDateValue(value: string): Date | null {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+    if (isoMatch) {
+        const y = Number(isoMatch[1])
+        const m = Number(isoMatch[2])
+        const d = Number(isoMatch[3])
+        const date = new Date(y, m - 1, d)
+        return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? date : null
+    }
+
+    const vnMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed)
+    if (vnMatch) {
+        const d = Number(vnMatch[1])
+        const m = Number(vnMatch[2])
+        const y = Number(vnMatch[3])
+        const date = new Date(y, m - 1, d)
+        return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? date : null
+    }
+
+    const parsed = new Date(trimmed)
+    return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function toIsoDateString(date: Date): string {
+    const y = date.getFullYear()
+    const m = String(date.getMonth() + 1).padStart(2, "0")
+    const d = String(date.getDate()).padStart(2, "0")
+    return `${y}-${m}-${d}`
+}
+
+function validateProfileFields(fields: {
+    fullName: string
+    phoneNumber: string
+    email: string
+    dob: string
+}) {
+    const errors: {
+        fullName?: string
+        phoneNumber?: string
+        email?: string
+        dob?: string
+    } = {}
+
+    const trimmedName = fields.fullName.trim()
+    if (!trimmedName) {
+        errors.fullName = "Họ và tên không được để trống!"
+    } else if (!FULL_NAME_REGEX.test(trimmedName)) {
+        errors.fullName = "Họ và tên phải là chữ (không chứa số hoặc ký tự đặc biệt)!"
+    }
+
+    const trimmedPhone = fields.phoneNumber.trim()
+    if (!trimmedPhone) {
+        errors.phoneNumber = "Số điện thoại không được để trống!"
+    } else if (!PHONE_REGEX.test(trimmedPhone)) {
+        errors.phoneNumber = "Số điện thoại phải là số từ 0-9 gồm đúng 10 chữ số và bắt đầu từ số 0!"
+    }
+
+    const trimmedEmail = fields.email.trim()
+    if (!trimmedEmail) {
+        errors.email = "Email không được để trống!"
+    } else if (!/^\S+@\S+\.\S+$/.test(trimmedEmail)) {
+        errors.email = "Email không đúng định dạng!"
+    }
+
+    if (fields.dob.trim()) {
+        const parsedDob = parseDateValue(fields.dob)
+        if (!parsedDob) {
+            errors.dob = "Ngày sinh không hợp lệ!"
+        } else if (parsedDob.getTime() > Date.now()) {
+            errors.dob = "Ngày sinh không được vượt quá thời gian ngày giờ hiện tại!"
+        }
+    }
+
+    return errors
+}
+
 export const AccountPage = () => {
     const { showToast } = useOutletContext<MainLayoutContextType>()
 
@@ -31,11 +113,17 @@ export const AccountPage = () => {
 
     // Form states
     const [fullName, setFullName] = useState(savedUser?.name || "Người dùng")
-    const [phoneNumber, setPhoneNumber] = useState(savedUser?.phone || "0912 345 678")
+    const [phoneNumber, setPhoneNumber] = useState(savedUser?.phone || "0912345678")
     const [email, setEmail] = useState(savedUser?.email || "user@email.com")
     const [dob, setDob] = useState(savedUser?.date_of_birth ? String(savedUser.date_of_birth).slice(0, 10) : "2001-06-15")
     const [gender, setGender] = useState("female")
     const [favoriteCinema, setFavoriteCinema] = useState("Cinema Nguyễn Du")
+    const [formErrors, setFormErrors] = useState<{
+        fullName?: string
+        phoneNumber?: string
+        email?: string
+        dob?: string
+    }>({})
 
     // Password states
     const [currentPassword, setCurrentPassword] = useState("")
@@ -54,8 +142,22 @@ export const AccountPage = () => {
 
     const handleSaveInfo = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!fullName.trim() || !email.trim()) {
-            showToast("Họ tên và Email không được để trống!")
+
+        const validationErrors = validateProfileFields({
+            fullName,
+            phoneNumber,
+            email,
+            dob,
+        })
+        setFormErrors(validationErrors)
+
+        const firstError =
+            validationErrors.fullName ||
+            validationErrors.phoneNumber ||
+            validationErrors.email ||
+            validationErrors.dob
+        if (firstError) {
+            showToast(firstError)
             return
         }
 
@@ -64,6 +166,9 @@ export const AccountPage = () => {
             return
         }
 
+        const parsedDob = dob.trim() ? parseDateValue(dob) : null
+        const normalizedDob = parsedDob ? toIsoDateString(parsedDob) : undefined
+
         setIsSavingInfo(true)
         try {
             const res = await userService.updateProfile({
@@ -71,7 +176,7 @@ export const AccountPage = () => {
                 name: fullName.trim(),
                 email: email.trim(),
                 phone: phoneNumber.trim(),
-                date_of_birth: dob || undefined,
+                date_of_birth: normalizedDob,
             })
 
             if (res.success && res.user) {
@@ -80,10 +185,11 @@ export const AccountPage = () => {
                     name: res.user.name,
                     email: res.user.email,
                     phone: res.user.phone,
-                    date_of_birth: res.user.date_of_birth || dob,
+                    date_of_birth: res.user.date_of_birth || normalizedDob,
                 }
                 localStorage.setItem("user", JSON.stringify(updatedUser))
                 window.dispatchEvent(new Event("auth-changed"))
+                setFormErrors({})
                 showToast(res.message || "Đã lưu thông tin tài khoản thành công!")
             } else {
                 showToast(res.message || "Cập nhật thông tin thất bại!")
@@ -192,25 +298,58 @@ export const AccountPage = () => {
                     {/* Personal Info Form */}
                     <div className="rounded-2xl border border-[#1f2c3d] bg-[#121923] p-6 shadow-xl">
                         <h3 className="mb-5 text-base font-bold text-white">Thông tin cá nhân</h3>
-                        <form onSubmit={handleSaveInfo} className="space-y-5">
+                        <form onSubmit={handleSaveInfo} noValidate className="space-y-5">
                             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                                 <div className="space-y-2">
                                     <Label htmlFor="fullname">Họ và tên *</Label>
                                     <Input
                                         id="fullname"
                                         value={fullName}
-                                        onChange={(e) => setFullName(e.target.value)}
+                                        onChange={(e) => {
+                                            const val = e.target.value
+                                            setFullName(val)
+                                            if (formErrors.fullName) {
+                                                const nextErr = validateProfileFields({
+                                                    fullName: val,
+                                                    phoneNumber,
+                                                    email,
+                                                    dob,
+                                                }).fullName
+                                                setFormErrors((prev) => ({ ...prev, fullName: nextErr }))
+                                            }
+                                        }}
+                                        className={formErrors.fullName ? "border-red-500 focus-visible:ring-red-500" : ""}
                                         required
                                     />
+                                    {formErrors.fullName && (
+                                        <p className="text-xs font-medium text-red-400">{formErrors.fullName}</p>
+                                    )}
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="phone">Số điện thoại *</Label>
                                     <Input
                                         id="phone"
                                         value={phoneNumber}
-                                        onChange={(e) => setPhoneNumber(e.target.value)}
+                                        onChange={(e) => {
+                                            const val = e.target.value
+                                            setPhoneNumber(val)
+                                            if (formErrors.phoneNumber) {
+                                                const nextErr = validateProfileFields({
+                                                    fullName,
+                                                    phoneNumber: val,
+                                                    email,
+                                                    dob,
+                                                }).phoneNumber
+                                                setFormErrors((prev) => ({ ...prev, phoneNumber: nextErr }))
+                                            }
+                                        }}
+                                        placeholder="Ví dụ: 0912345678"
+                                        className={formErrors.phoneNumber ? "border-red-500 focus-visible:ring-red-500" : ""}
                                         required
                                     />
+                                    {formErrors.phoneNumber && (
+                                        <p className="text-xs font-medium text-red-400">{formErrors.phoneNumber}</p>
+                                    )}
                                 </div>
                             </div>
 
@@ -220,9 +359,25 @@ export const AccountPage = () => {
                                     id="email"
                                     type="email"
                                     value={email}
-                                    onChange={(e) => setEmail(e.target.value)}
+                                    onChange={(e) => {
+                                        const val = e.target.value
+                                        setEmail(val)
+                                        if (formErrors.email) {
+                                            const nextErr = validateProfileFields({
+                                                fullName,
+                                                phoneNumber,
+                                                email: val,
+                                                dob,
+                                            }).email
+                                            setFormErrors((prev) => ({ ...prev, email: nextErr }))
+                                        }
+                                    }}
+                                    className={formErrors.email ? "border-red-500 focus-visible:ring-red-500" : ""}
                                     required
                                 />
+                                {formErrors.email && (
+                                    <p className="text-xs font-medium text-red-400">{formErrors.email}</p>
+                                )}
                             </div>
 
                             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
@@ -230,12 +385,25 @@ export const AccountPage = () => {
                                     <Label htmlFor="dob">Ngày sinh</Label>
                                     <DatePicker
                                         value={dob}
-                                        onChange={(_date, formattedDate) => setDob(formattedDate)}
+                                        onChange={(selectedDate) => {
+                                            const nextDob = toIsoDateString(selectedDate)
+                                            setDob(nextDob)
+                                            const nextErr = validateProfileFields({
+                                                fullName,
+                                                phoneNumber,
+                                                email,
+                                                dob: nextDob,
+                                            }).dob
+                                            setFormErrors((prev) => ({ ...prev, dob: nextErr }))
+                                        }}
                                         placeholder="Chọn ngày sinh"
                                         minDate={null}
                                         showQuickChips={false}
-                                        className="h-10 bg-[#1a2431]"
+                                        className={`h-10 bg-[#1a2431] ${formErrors.dob ? "border-red-500" : ""}`}
                                     />
+                                    {formErrors.dob && (
+                                        <p className="text-xs font-medium text-red-400">{formErrors.dob}</p>
+                                    )}
                                 </div>
                                 <div className="space-y-2">
                                     <Label htmlFor="gender">Giới tính</Label>
