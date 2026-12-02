@@ -10,6 +10,10 @@ import {
   countAdmins,
   countBookingsByUser,
   deleteUserById,
+  validateFullName,
+  validatePhoneNumber,
+  parseAndValidateDateOfBirth,
+  UserValidationError,
   User,
 } from "../models/user.model.js";
 import { authenticateToken, requireAdmin } from "./auth.js";
@@ -59,6 +63,42 @@ userRouter.put("/profile", async (req, res) => {
       });
     }
 
+    // Kiểm tra định dạng Họ và tên (chỉ chứa chữ cái và khoảng trắng)
+    const nameError = validateFullName(name);
+    if (nameError) {
+      return res.status(400).json({
+        success: false,
+        message: nameError,
+      });
+    }
+
+    // Kiểm tra định dạng Email
+    if (!/^\S+@\S+\.\S+$/.test(String(email).trim())) {
+      return res.status(400).json({
+        success: false,
+        message: "Email không đúng định dạng!",
+      });
+    }
+
+    // Kiểm tra Số điện thoại: 10 chữ số (0-9), bắt đầu từ số 0
+    const phoneError = validatePhoneNumber(phone, true);
+    if (phoneError) {
+      return res.status(400).json({
+        success: false,
+        message: phoneError,
+      });
+    }
+
+    // Kiểm tra Ngày sinh: hợp lệ và không vượt quá ngày giờ hiện tại
+    const { normalized: normalizedDob, error: dobError } =
+      parseAndValidateDateOfBirth(date_of_birth);
+    if (dobError) {
+      return res.status(400).json({
+        success: false,
+        message: dobError,
+      });
+    }
+
     // 1. Kiểm tra xem người dùng có tồn tại không
     const user = await findUserById(Number(userId));
     if (!user) {
@@ -99,7 +139,7 @@ userRouter.put("/profile", async (req, res) => {
       name: name.trim(),
       email: email.trim().toLowerCase(),
       phone: phone ? phone.trim() : undefined,
-      date_of_birth: date_of_birth || undefined,
+      date_of_birth: normalizedDob || undefined,
     });
 
     const updatedUser = await findUserById(Number(userId));
@@ -110,6 +150,12 @@ userRouter.put("/profile", async (req, res) => {
       user: updatedUser,
     });
   } catch (error) {
+    if (error instanceof UserValidationError) {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
     console.error("Lỗi cập nhật hồ sơ:", error);
     return res.status(500).json({
       success: false,
@@ -188,10 +234,11 @@ userRouter.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, message: "ID tài khoản không hợp lệ!" });
     }
 
-    const { name, email, phone, role, status } = req.body as {
+    const { name, email, phone, date_of_birth, role, status } = req.body as {
       name?: string;
       email?: string;
       phone?: string;
+      date_of_birth?: string;
       role?: string;
       status?: string;
     };
@@ -208,8 +255,25 @@ userRouter.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
     if (email !== undefined && !/^\S+@\S+\.\S+$/.test(String(email).trim())) {
       return res.status(400).json({ success: false, message: "Email không hợp lệ!" });
     }
-    if (name !== undefined && !String(name).trim()) {
-      return res.status(400).json({ success: false, message: "Họ tên không được để trống!" });
+    if (name !== undefined) {
+      const nameError = validateFullName(name);
+      if (nameError) {
+        return res.status(400).json({ success: false, message: nameError });
+      }
+    }
+    if (phone !== undefined) {
+      const phoneError = validatePhoneNumber(phone, false);
+      if (phoneError) {
+        return res.status(400).json({ success: false, message: phoneError });
+      }
+    }
+    let normalizedDob: string | undefined;
+    if (date_of_birth !== undefined) {
+      const { normalized, error: dobError } = parseAndValidateDateOfBirth(date_of_birth);
+      if (dobError) {
+        return res.status(400).json({ success: false, message: dobError });
+      }
+      normalizedDob = normalized || "";
     }
 
     const existing = await findUserById(id);
@@ -221,6 +285,7 @@ userRouter.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
       name: name !== undefined ? String(name).trim() : undefined,
       email: email !== undefined ? String(email).trim().toLowerCase() : undefined,
       phone: phone !== undefined ? String(phone).trim() : undefined,
+      date_of_birth: normalizedDob,
       role: role as "customer" | "manager" | "admin" | undefined,
       status: status as "active" | "locked" | "unverified" | undefined,
     });
@@ -244,6 +309,12 @@ userRouter.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
       },
     });
   } catch (error: any) {
+    if (error instanceof UserValidationError) {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
     console.error("Lỗi admin cập nhật người dùng:", error);
     if (error?.code === "ER_DUP_ENTRY") {
       return res.status(409).json({

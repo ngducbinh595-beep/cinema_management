@@ -1,6 +1,99 @@
 import { pool } from "../config/db.js";
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
 
+// Regex kiểm tra dữ liệu người dùng
+export const FULL_NAME_REGEX = /^[\p{L}\s]+$/u;
+export const PHONE_REGEX = /^0[0-9]{9}$/;
+
+/** Kiểm tra họ và tên: bắt buộc là chữ (hỗ trợ tiếng Việt có dấu) và khoảng trắng */
+export function validateFullName(name: unknown): string | null {
+  if (typeof name !== "string" || !name.trim()) {
+    return "Họ và tên không được để trống!";
+  }
+  if (!FULL_NAME_REGEX.test(name.trim())) {
+    return "Họ và tên chỉ được chứa chữ cái và khoảng trắng!";
+  }
+  return null;
+}
+
+/** Kiểm tra số điện thoại: chỉ gồm 10 chữ số từ 0-9 và bắt đầu bằng số 0 */
+export function validatePhoneNumber(phone: unknown, required = false): string | null {
+  const value = typeof phone === "string" ? phone.trim() : "";
+  if (!value) {
+    return required ? "Số điện thoại không được để trống!" : null;
+  }
+  if (!PHONE_REGEX.test(value)) {
+    return "Số điện thoại phải là số từ 0-9 gồm đúng 10 chữ số và bắt đầu từ số 0!";
+  }
+  return null;
+}
+
+/** Phân tích và kiểm tra ngày sinh: hợp lệ và không được vượt quá ngày giờ hiện tại */
+export function parseAndValidateDateOfBirth(
+  dob: unknown
+): { normalized: string | null; error: string | null } {
+  if (dob === undefined || dob === null || String(dob).trim() === "") {
+    return { normalized: null, error: null };
+  }
+
+  const raw = String(dob).trim();
+  let parsedDate: Date | null = null;
+  let normalized: string | null = null;
+
+  // Hỗ trợ định dạng YYYY-MM-DD
+  const isoDateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  // Hỗ trợ định dạng DD/MM/YYYY
+  const vnDateMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(raw);
+
+  if (isoDateMatch) {
+    const year = Number(isoDateMatch[1]);
+    const month = Number(isoDateMatch[2]);
+    const day = Number(isoDateMatch[3]);
+    const d = new Date(year, month - 1, day);
+    if (d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day) {
+      parsedDate = d;
+      normalized = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  } else if (vnDateMatch) {
+    const day = Number(vnDateMatch[1]);
+    const month = Number(vnDateMatch[2]);
+    const year = Number(vnDateMatch[3]);
+    const d = new Date(year, month - 1, day);
+    if (d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day) {
+      parsedDate = d;
+      normalized = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  } else {
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) {
+      parsedDate = d;
+      normalized = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+        d.getDate()
+      ).padStart(2, "0")}`;
+    }
+  }
+
+  if (!parsedDate || !normalized) {
+    return { normalized: null, error: "Ngày sinh không hợp lệ!" };
+  }
+
+  if (parsedDate.getTime() > Date.now()) {
+    return {
+      normalized: null,
+      error: "Ngày sinh không được vượt quá thời gian ngày giờ hiện tại!",
+    };
+  }
+
+  return { normalized, error: null };
+}
+
+export class UserValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UserValidationError";
+  }
+}
+
 // Định nghĩa kiểu dữ liệu cho User tương ứng với bảng 'users' trong MySQL
 export interface User {
   id?: number;
@@ -46,16 +139,27 @@ export async function createUser(userData: {
   password: string;
   date_of_birth?: string;
 }): Promise<number> {
+  const nameErr = validateFullName(userData.name);
+  if (nameErr) throw new UserValidationError(nameErr);
+
+  const phoneErr = validatePhoneNumber(userData.phone, true);
+  if (phoneErr) throw new UserValidationError(phoneErr);
+
+  const { normalized: normalizedDob, error: dobErr } = parseAndValidateDateOfBirth(
+    userData.date_of_birth
+  );
+  if (dobErr) throw new UserValidationError(dobErr);
+
   const query = `
     INSERT INTO users (name, email, phone, password, date_of_birth, role, status, points)
     VALUES (?, ?, ?, ?, ?, 'customer', 'active', 0)
   `;
   const [result] = await pool.query<ResultSetHeader>(query, [
-    userData.name,
-    userData.email,
-    userData.phone,
+    userData.name.trim(),
+    userData.email.trim().toLowerCase(),
+    userData.phone.trim(),
     userData.password,
-    userData.date_of_birth || null,
+    normalizedDob,
   ]);
 
   return result.insertId;
@@ -66,16 +170,27 @@ export async function updateUserProfile(
   id: number,
   data: { name: string; phone?: string; email?: string; date_of_birth?: string }
 ): Promise<boolean> {
+  const nameErr = validateFullName(data.name);
+  if (nameErr) throw new UserValidationError(nameErr);
+
+  const phoneErr = validatePhoneNumber(data.phone, false);
+  if (phoneErr) throw new UserValidationError(phoneErr);
+
+  const { normalized: normalizedDob, error: dobErr } = parseAndValidateDateOfBirth(
+    data.date_of_birth
+  );
+  if (dobErr) throw new UserValidationError(dobErr);
+
   const query = `
     UPDATE users 
     SET name = ?, phone = ?, email = ?, date_of_birth = ?
     WHERE id = ?
   `;
   const [result] = await pool.query<ResultSetHeader>(query, [
-    data.name,
-    data.phone || null,
-    data.email,
-    data.date_of_birth || null,
+    data.name.trim(),
+    data.phone ? data.phone.trim() : null,
+    data.email ? data.email.trim().toLowerCase() : data.email,
+    normalizedDob,
     id,
   ]);
   return result.affectedRows > 0;
@@ -162,6 +277,7 @@ export async function adminUpdateUser(
     name?: string;
     email?: string;
     phone?: string;
+    date_of_birth?: string;
     role?: "customer" | "manager" | "admin";
     status?: "active" | "locked" | "unverified";
   }
@@ -170,16 +286,28 @@ export async function adminUpdateUser(
   const params: unknown[] = [];
 
   if (data.name !== undefined) {
+    const nameErr = validateFullName(data.name);
+    if (nameErr) throw new UserValidationError(nameErr);
     fields.push("name = ?");
-    params.push(data.name);
+    params.push(data.name.trim());
   }
   if (data.email !== undefined) {
     fields.push("email = ?");
-    params.push(data.email);
+    params.push(data.email.trim().toLowerCase());
   }
   if (data.phone !== undefined) {
+    const phoneErr = validatePhoneNumber(data.phone, false);
+    if (phoneErr) throw new UserValidationError(phoneErr);
     fields.push("phone = ?");
-    params.push(data.phone);
+    params.push(data.phone.trim() || null);
+  }
+  if (data.date_of_birth !== undefined) {
+    const { normalized: normalizedDob, error: dobErr } = parseAndValidateDateOfBirth(
+      data.date_of_birth
+    );
+    if (dobErr) throw new UserValidationError(dobErr);
+    fields.push("date_of_birth = ?");
+    params.push(normalizedDob);
   }
   if (data.role !== undefined) {
     fields.push("role = ?");
