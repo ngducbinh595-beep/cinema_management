@@ -9,6 +9,8 @@ import {
   Volume2,
   Loader2,
   MapPin,
+  Film,
+  ArrowLeft,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FavoriteButton } from "@/components/common/FavoriteButton"
@@ -16,7 +18,7 @@ import { ReviewSection } from "@/components/movies/ReviewSection"
 import { NOW_SHOWING_MOVIES, COMING_SOON_MOVIES } from "@/constants"
 import { useFavorites } from "@/hooks/useFavorites"
 import { bookingService, type ShowtimeSlotInfo } from "@/services/booking.service"
-import { movieService } from "@/services/movie.service"
+import { movieService, type AdminMovie } from "@/services/movie.service"
 import { getYouTubeThumbnail } from "@/lib/trailer"
 import type { MainLayoutContextType } from "@/layouts/MainLayout"
 import type { Movie } from "@/types"
@@ -52,6 +54,26 @@ const FALLBACK_SLOTS: Array<{
   { showtimeId: 1005, startTime: "21:50", roomName: "Phòng 05", priceRegular: 90000, availableSeats: 90, totalSeats: 96 },
 ]
 
+function mapDbMovieToMovie(m: AdminMovie): Movie {
+  return {
+    id: String(m.id),
+    title: m.title,
+    rating: m.rating,
+    genre: m.genre,
+    duration: `${m.duration_min} phút`,
+    poster: m.poster_url || NOW_SHOWING_MOVIES[0].poster,
+    synopsis: m.synopsis || undefined,
+    status: m.status === "coming_soon" ? "coming_soon" : "now_showing",
+    director: m.director || undefined,
+    cast: m.cast_members || undefined,
+    releaseDate: m.release_date ? String(m.release_date).slice(0, 10) : undefined,
+    country: m.country || undefined,
+    format: m.format || undefined,
+    trailerUrl: m.trailer_url || undefined,
+    aiRecommendation: m.ai_recommendation || undefined,
+  }
+}
+
 export const MovieDetailPage = () => {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -59,31 +81,69 @@ export const MovieDetailPage = () => {
     useOutletContext<MainLayoutContextType>()
 
   const allMovies: Movie[] = [...NOW_SHOWING_MOVIES, ...COMING_SOON_MOVIES]
-  const movie: Movie =
-    allMovies.find((m) => m.id === id) || NOW_SHOWING_MOVIES[0]
+  const staticMovie = allMovies.find((m) => String(m.id) === String(id)) ?? null
+  const isPositiveIntId = Boolean(id && /^[1-9]\d*$/.test(id))
 
+  const [dbMovie, setDbMovie] = useState<Movie | null>(null)
+  const [isCheckingMovie, setIsCheckingMovie] = useState<boolean>(
+    !staticMovie && isPositiveIntId
+  )
   const [dbTrailerUrl, setDbTrailerUrl] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
+    setDbMovie(null)
+    setDbTrailerUrl(null)
+
+    if (staticMovie) {
+      setIsCheckingMovie(false)
+      movieService
+        .getMovies()
+        .then((res) => {
+          if (cancelled || !res.success || !Array.isArray(res.data)) return
+          const found = res.data.find(
+            (m) => String(m.id) === String(id) || m.title === staticMovie.title
+          )
+          setDbTrailerUrl(found?.trailer_url ?? null)
+        })
+        .catch(() => {})
+      return () => {
+        cancelled = true
+      }
+    }
+
+    if (!isPositiveIntId || !id) {
+      setIsCheckingMovie(false)
+      return () => {
+        cancelled = true
+      }
+    }
+
+    setIsCheckingMovie(true)
     movieService
-      .getMovies()
+      .getMovieById(id)
       .then((res) => {
-        if (cancelled || !res.success || !Array.isArray(res.data)) return
-        const found = res.data.find(
-          (m) => String(m.id) === String(id) || m.title === movie.title
-        )
-        setDbTrailerUrl(found?.trailer_url ?? null)
+        if (cancelled) return
+        if (res.success && res.data) {
+          setDbMovie(mapDbMovieToMovie(res.data))
+          setDbTrailerUrl(res.data.trailer_url ?? null)
+        } else {
+          setDbMovie(null)
+        }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setDbMovie(null)
+      })
+      .finally(() => {
+        if (!cancelled) setIsCheckingMovie(false)
+      })
+
     return () => {
       cancelled = true
     }
-  }, [id, movie.title])
+  }, [id, staticMovie, isPositiveIntId])
 
-  const activeTrailerUrl = dbTrailerUrl || movie.trailerUrl || null
-  const trailerPreviewSrc =
-    getYouTubeThumbnail(activeTrailerUrl) || movie.trailerThumbnail || movie.poster
+  const movie: Movie | null = staticMovie ?? dbMovie
 
   const [selectedDate, setSelectedDate] = useState<DateOption>(DATE_OPTIONS[2])
   const [showtimeSlots, setShowtimeSlots] = useState<
@@ -101,12 +161,14 @@ export const MovieDetailPage = () => {
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false)
 
   const { isFavorite, toggle, isToggling } = useFavorites()
-  const isSaved = isFavorite(movie.id)
+  const isSaved = movie ? isFavorite(movie.id) : false
 
   const showtimeSectionRef = useRef<HTMLDivElement>(null)
 
   // Tải các suất chiếu thực tế & số ghế trống riêng của từng suất từ Backend
   useEffect(() => {
+    if (!movie) return
+
     let cancelled = false
     setIsLoadingSlots(true)
 
@@ -151,7 +213,59 @@ export const MovieDetailPage = () => {
     return () => {
       cancelled = true
     }
-  }, [movie.id, movie.title, selectedDate.fullDate])
+  }, [movie?.id, movie?.title, selectedDate.fullDate])
+
+  if (isCheckingMovie) {
+    return (
+      <div className="mx-auto flex min-h-[60vh] max-w-[1440px] flex-col items-center justify-center gap-3 px-4 py-16 text-center">
+        <Loader2 className="size-8 animate-spin text-[#caef6b]" />
+        <p className="text-sm text-[#9ba9ba]">Đang tải thông tin phim...</p>
+      </div>
+    )
+  }
+
+  if (!movie) {
+    return (
+      <div className="mx-auto flex min-h-[65vh] max-w-[1440px] items-center justify-center px-4 py-16">
+        <div className="w-full max-w-lg rounded-2xl border border-[#1f2c3d] bg-[#121923] p-8 text-center shadow-2xl">
+          <div className="mx-auto flex size-16 items-center justify-center rounded-2xl border border-[#2a3c25] bg-[#162518] text-[#caef6b]">
+            <Film className="size-8" />
+          </div>
+          <span className="mt-5 inline-block rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-bold uppercase tracking-widest text-red-400">
+            404 · Không tìm thấy phim
+          </span>
+          <h1 className="mt-3 text-2xl font-black tracking-tight text-white sm:text-3xl">
+            Phim này không tồn tại
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-[#9ba9ba]">
+            Không tìm thấy thông tin phim với mã{" "}
+            <span className="font-semibold text-white">#{id}</span>. Có thể đường
+            dẫn không chính xác hoặc bộ phim đã ngừng chiếu.
+          </p>
+          <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
+            <Button
+              onClick={() => navigate("/movies")}
+              className="h-11 rounded-xl bg-[#caef6b] px-6 text-sm font-bold text-[#090d14] hover:bg-[#b8df5b] cursor-pointer"
+            >
+              <ArrowLeft className="mr-1.5 size-4" />
+              Xem danh sách phim
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => navigate("/homepage")}
+              className="h-11 rounded-xl border-[#243041] bg-[#192331] px-6 text-sm font-semibold text-white hover:border-[#caef6b]/50 hover:bg-[#1f2c3d] cursor-pointer"
+            >
+              Về trang chủ
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const activeTrailerUrl = dbTrailerUrl || movie.trailerUrl || null
+  const trailerPreviewSrc =
+    getYouTubeThumbnail(activeTrailerUrl) || movie.trailerThumbnail || movie.poster
 
   const handleScrollToShowtimes = () => {
     showtimeSectionRef.current?.scrollIntoView({ behavior: "smooth" })

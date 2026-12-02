@@ -106,6 +106,8 @@ export interface User {
   status?: "active" | "locked" | "unverified";
   avatar_url?: string;
   points?: number;
+  /** Tổng số vé (ghế) đã thanh toán và không bị hủy của người dùng */
+  tickets_watched?: number;
   last_login?: Date | null;
   created_at?: Date;
   updated_at?: Date;
@@ -122,13 +124,41 @@ export async function findUserByEmailOrPhone(identifier: string): Promise<User |
   return rows[0] as User;
 }
 
-//2. Tìm người dùng theo ID
+//2. Tìm người dùng theo ID (kèm số vé đã xem và điểm tích lũy thực tế từ Database)
 export async function findUserById(id: number): Promise<User | null> {
-  const query = "SELECT id, name, email, phone, date_of_birth, role, status, points, last_login, created_at FROM users WHERE id = ? LIMIT 1";
+  const query = `
+    SELECT
+      u.id,
+      u.name,
+      u.email,
+      u.phone,
+      u.date_of_birth,
+      u.role,
+      u.status,
+      u.points,
+      u.last_login,
+      u.created_at,
+      COALESCE((
+        SELECT COUNT(*)
+        FROM booking_seats bs
+        INNER JOIN bookings b ON b.id = bs.booking_id
+        WHERE b.user_id = u.id
+          AND b.payment_status = 'paid'
+          AND b.status <> 'cancelled'
+      ), 0) AS tickets_watched
+    FROM users u
+    WHERE u.id = ?
+    LIMIT 1
+  `;
   const [rows] = await pool.query<RowDataPacket[]>(query, [id]);
 
   if (rows.length === 0) return null;
-  return rows[0] as User;
+  const row = rows[0];
+  return {
+    ...(row as User),
+    points: Number(row.points ?? 0),
+    tickets_watched: Number(row.tickets_watched ?? 0),
+  };
 }
 
 // 3. Thêm tài khoản mới vào Database (dùng cho Đăng ký)

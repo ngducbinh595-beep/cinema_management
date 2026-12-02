@@ -99,6 +99,35 @@ movieRouter.get("/", async (_req, res) => {
   }
 });
 
+// GET /api/movies/:id - Chi tiết 1 phim theo ID (công khai)
+movieRouter.get("/:id", async (req, res) => {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) {
+      return res.status(400).json({
+        success: false,
+        message: "ID phim không hợp lệ!",
+      });
+    }
+
+    const movie = await findMovieById(id);
+    if (!movie) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy phim!",
+      });
+    }
+
+    return res.json({ success: true, data: movie });
+  } catch (error) {
+    console.error("Lỗi lấy chi tiết phim:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Lỗi máy chủ khi tải thông tin phim!",
+    });
+  }
+});
+
 // POST /api/movies (admin) - Thêm phim mới vào database
 movieRouter.post("/", authenticateToken, requireManagerOrAdmin, async (req, res) => {
   try {

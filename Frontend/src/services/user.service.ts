@@ -59,6 +59,11 @@ export interface AdminUpdateUserParams {
 
 // Service quản lý API Người dùng (Cập nhật hồ sơ, Đổi mật khẩu)
 export const userService = {
+  // 0. Lấy thông tin hồ sơ mới nhất từ Database MySQL (kèm số vé đã xem & điểm tích lũy)
+  async getProfile(userId: number): Promise<ApiResponse<UserProfile>> {
+    return apiRequest<UserProfile>(`/users/profile/${userId}`);
+  },
+
   //1. Cập nhật thông tin cá nhân vào Database MySQL (/api/users/profile)
   async updateProfile(params: UpdateProfileParams): Promise<ApiResponse<UserProfile>> {
     return apiRequest<UserProfile>("/users/profile", {
