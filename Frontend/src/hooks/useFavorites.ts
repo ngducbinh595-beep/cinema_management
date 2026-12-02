@@ -20,8 +20,18 @@ export interface ToggleResult {
  * - `toggle(movieId)` gọi API và đồng bộ lại toàn bộ danh sách
  */
 export function useFavorites() {
-  const user = authService.getCurrentUser()
+  const [user, setUser] = useState(() => authService.getCurrentUser())
   const userId = user?.id
+
+  useEffect(() => {
+    const syncUser = () => setUser(authService.getCurrentUser())
+    window.addEventListener("auth-changed", syncUser)
+    window.addEventListener("storage", syncUser)
+    return () => {
+      window.removeEventListener("auth-changed", syncUser)
+      window.removeEventListener("storage", syncUser)
+    }
+  }, [])
 
   const [movieIds, setMovieIds] = useState<string[]>([])
   const [isLoading, setIsLoading] = useState(false)
