@@ -6,6 +6,8 @@ import {
   findUserById,
   createUser,
   updateUserLastLogin,
+  validatePhoneNumber,
+  UserValidationError,
 } from "../models/user.model.js";
 
 const authRouter = Router();
@@ -104,6 +106,14 @@ authRouter.post("/register", async (req, res) => {
       });
     }
 
+    const phoneError = validatePhoneNumber(phone, true);
+    if (phoneError) {
+      return res.status(400).json({
+        success: false,
+        message: phoneError,
+      });
+    }
+
     // 2. Kiểm tra xem Email hoặc Số điện thoại đã được đăng ký chưa
     const existingEmail = await findUserByEmailOrPhone(email.trim().toLowerCase());
     if (existingEmail) {
@@ -156,6 +166,12 @@ authRouter.post("/register", async (req, res) => {
       },
     });
   } catch (error) {
+    if (error instanceof UserValidationError) {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
     console.error("Lỗi đăng ký:", error);
     return res.status(500).json({
       success: false,

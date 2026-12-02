@@ -30,10 +30,10 @@ export const RegisterPage = () => {
     setFullName(withoutNumbers)
   }
 
-  // 3. Xử lý nhập Số điện thoại: Chặn không cho nhập chữ, chỉ nhận số (tối đa 11 số)
+  // 3. Xử lý nhập Số điện thoại: Chặn không cho nhập chữ, chỉ nhận số (tối đa 10 số)
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     // replace(/[^0-9]/g, ""): Loại bỏ tất cả ký tự không phải là số (chữ cái, ký tự đặc biệt)
-    const onlyNumbers = e.target.value.replace(/[^0-9]/g, "").slice(0, 11)
+    const onlyNumbers = e.target.value.replace(/[^0-9]/g, "").slice(0, 10)
     setPhone(onlyNumbers)
   }
 
@@ -53,14 +53,14 @@ export const RegisterPage = () => {
       return
     }
 
-    // Kiểm tra Số điện thoại chỉ chứa số và độ dài từ 9 đến 11 số
+    // Kiểm tra Số điện thoại chỉ chứa số, gồm đúng 10 chữ số và bắt đầu từ số 0
     if (!/^[0-9]+$/.test(phone)) {
       showToast("Số điện thoại không được chứa chữ cái hay ký tự đặc biệt!")
       return
     }
 
-    if (phone.length < 9 || phone.length > 11) {
-      showToast("Số điện thoại phải từ 9 đến 11 chữ số!")
+    if (!/^0[0-9]{9}$/.test(phone)) {
+      showToast("Số điện thoại phải gồm đúng 10 chữ số (0-9) và bắt đầu từ số 0!")
       return
     }
 
@@ -153,6 +153,7 @@ export const RegisterPage = () => {
                 id="phone"
                 type="tel"
                 inputMode="numeric"
+                maxLength={10}
                 placeholder="Ví dụ: 0912345678"
                 value={phone}
                 onChange={handlePhoneChange}
