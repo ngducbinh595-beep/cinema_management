@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FavoriteButton } from "@/components/common/FavoriteButton"
+import { ReviewSection } from "@/components/movies/ReviewSection"
 import { NOW_SHOWING_MOVIES, COMING_SOON_MOVIES } from "@/constants"
 import { useFavorites } from "@/hooks/useFavorites"
 import { bookingService, type ShowtimeSlotInfo } from "@/services/booking.service"
@@ -460,6 +461,9 @@ export const MovieDetailPage = () => {
           </Button>
         </div>
       </div>
+
+      {/* 4. Review */}
+      <ReviewSection movieId={movie.id} movieTitle={movie.title} onNotify={showToast} />
     </div>
   )
 }
