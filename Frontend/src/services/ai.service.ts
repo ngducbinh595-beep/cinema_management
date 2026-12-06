@@ -1,12 +1,29 @@
 import { apiRequest } from "./api";
 import type { AutoScheduleResult } from "@/constants/adminSchedule";
 
+export interface AIMoodMovieCard {
+  id: string;
+  title: string;
+  rating?: string;
+  genre: string;
+  duration?: string;
+  synopsis?: string;
+  format?: string;
+  posterUrl?: string | null;
+}
+
 export interface AIMoodRecommendation {
+  id?: string;
   title: string;
   genre: string;
+  rating?: string;
+  duration?: string;
+  posterUrl?: string | null;
   matchScore: number;
   reason: string;
   aiReply?: string;
+  displayMode?: "list" | "single";
+  recommendedMovies?: AIMoodMovieCard[];
 }
 
 export interface AIMoodRequestParams {
@@ -17,7 +34,9 @@ export interface AIMoodRequestParams {
 
 export interface AIMoodResponse {
   success: boolean;
+  displayMode?: "list" | "single";
   data?: AIMoodRecommendation;
+  recommendedMovies?: AIMoodMovieCard[];
   recommendation?: string;
   mood?: string;
   error?: string;
@@ -53,7 +72,9 @@ export const aiService = {
     if (res.success && res.data) {
       return {
         success: true,
+        displayMode: (res as any).displayMode || res.data.displayMode,
         data: res.data,
+        recommendedMovies: (res as any).recommendedMovies || res.data.recommendedMovies,
       };
     }
 
@@ -68,8 +89,19 @@ export const aiService = {
    */
   async chatWithAI(
     message: string
-  ): Promise<{ success: boolean; reply?: string; recommendedMovies?: any[]; error?: string }> {
-    const res = await apiRequest<{ success: boolean; reply: string; recommendedMovies?: any[] }>("/ai/chat", {
+  ): Promise<{
+    success: boolean;
+    displayMode?: "list" | "single";
+    reply?: string;
+    recommendedMovies?: any[];
+    error?: string;
+  }> {
+    const res = await apiRequest<{
+      success: boolean;
+      displayMode?: "list" | "single";
+      reply: string;
+      recommendedMovies?: any[];
+    }>("/ai/chat", {
       method: "POST",
       body: JSON.stringify({ message }),
       timeoutMs: 25000,
@@ -78,6 +110,7 @@ export const aiService = {
     if (res.success && (res as any).reply) {
       return {
         success: true,
+        displayMode: (res as any).displayMode,
         reply: (res as any).reply,
         recommendedMovies: (res as any).recommendedMovies || [],
       };
@@ -85,7 +118,9 @@ export const aiService = {
 
     return {
       success: false,
+      displayMode: (res as any)?.displayMode,
       reply: (res as any)?.reply,
+      recommendedMovies: (res as any)?.recommendedMovies || [],
       error: res.message || "Lỗi trò chuyện với AI",
     };
   },

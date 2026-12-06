@@ -114,9 +114,10 @@ export const AIPage = () => {
                 )
             }
 
-            // Nếu không quét được, lấy mặc định 2 phim hot nhất
+            // Nếu không quét được, fallback 1 phim (hoặc 6 phim nếu hỏi danh sách)
             if (recMovies.length === 0) {
-                recMovies = [NOW_SHOWING_MOVIES[0], NOW_SHOWING_MOVIES[3]]
+                const wantsList = /(danh sách|tất cả|toàn bộ|liệt kê|những phim|các phim|mấy phim|bao nhiêu(\s+bộ)?\s*phim|có bao nhiêu|phim đang chiếu|hiện đang chiếu|6\s*(bộ\s*)?phim|list\s*phim)/i.test(text)
+                recMovies = wantsList ? NOW_SHOWING_MOVIES.slice(0, 6) : [NOW_SHOWING_MOVIES[0]]
             }
 
             const aiReply: ChatMessage = {
@@ -124,8 +125,8 @@ export const AIPage = () => {
                 sender: "ai",
                 text:
                     res.reply ||
-                    `Dựa trên yêu cầu của bạn, Cinema Management đề xuất những bộ phim phù hợp nhất dưới đây tại ${selectedCinema}:`,
-                recommendations: recMovies.slice(0, 3),
+                    `Dựa trên yêu cầu của bạn, Cinema Management đề xuất phim phù hợp nhất dưới đây tại ${selectedCinema}:`,
+                recommendations: recMovies,
             }
 
             setMessages((prev) => [...prev, aiReply])
@@ -348,7 +349,13 @@ export const AIPage = () => {
 
                                     {/* Recommendation Cards if attached */}
                                     {msg.recommendations && msg.recommendations.length > 0 && (
-                                        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+                                        <div
+                                            className={`mt-4 grid gap-3 ${
+                                                msg.recommendations.length === 1
+                                                    ? "grid-cols-1 max-w-xs"
+                                                    : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3"
+                                            }`}
+                                        >
                                             {msg.recommendations.map((rec) => (
                                                 <div
                                                     key={rec.id}

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react"
 import { X, Sparkles, Film, ArrowRight, CheckCircle2, MessageSquare, Bot, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { aiService, type AIMoodRecommendation } from "@/services"
+import { NOW_SHOWING_MOVIES } from "@/constants"
+import { aiService, type AIMoodRecommendation, type AIMoodMovieCard } from "@/services"
 
 interface AIMoodModalProps {
   isOpen: boolean
@@ -111,6 +112,17 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
     },
   ]
 
+  // Tìm ảnh poster thật từ danh sách phim chuẩn (kể cả khi DB posterUrl null)
+  const resolvePoster = (title?: string, id?: string, posterUrl?: string | null) => {
+    if (posterUrl) return posterUrl
+    const matched = NOW_SHOWING_MOVIES.find(
+      (m) =>
+        (id && m.id === String(id)) ||
+        (title && m.title.toLowerCase() === title.toLowerCase())
+    )
+    return matched?.poster || NOW_SHOWING_MOVIES[0].poster
+  }
+
   // Fallback thông minh phân tích theo từ khóa thực tế và loại trừ các phim đã xem/không thích
   const getSmartFallback = (
     mood: string | null,
@@ -119,6 +131,34 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
   ): AIMoodRecommendation => {
     const text = (input || "").toLowerCase()
     const isNegativeOrChange = /không thích|đổi|khác|chán|bỏ qua|phim khác|bộ khác/i.test(text)
+    const wantsList =
+      !isNegativeOrChange &&
+      /(danh sách|tất cả|toàn bộ|liệt kê|những phim|các phim|mấy phim|bao nhiêu(\s+bộ)?\s*phim|có bao nhiêu|phim đang chiếu|hiện đang chiếu|6\s*(bộ\s*)?phim|list\s*phim)/i.test(
+        text
+      ) &&
+      !/\b(1|một)\s+(bộ\s+)?phim\b|duy nhất|chỉ\s+1\b/i.test(text)
+
+    if (wantsList) {
+      const listCards: AIMoodMovieCard[] = NOW_SHOWING_MOVIES.slice(0, 6).map((m) => ({
+        id: m.id,
+        title: m.title,
+        rating: m.rating,
+        genre: m.genre,
+        duration: m.duration,
+        synopsis: m.synopsis || m.aiRecommendation,
+        posterUrl: m.poster,
+      }))
+      return {
+        id: listCards[0]?.id,
+        title: `Danh sách ${listCards.length} phim đang chiếu`,
+        genre: "Tất cả thể loại · Đang chiếu tại rạp",
+        matchScore: 99,
+        aiReply: `Hiện tại Cinema Management đang chiếu ${listCards.length} bộ phim đặc sắc với đa dạng thể loại. Bạn xem danh sách bên dưới và chọn phim muốn đặt vé nhé!`,
+        reason: listCards.map((m, i) => `${i + 1}. ${m.title}`).join(" · "),
+        displayMode: "list",
+        recommendedMovies: listCards,
+      }
+    }
 
     // Lọc ra các phim chưa nằm trong danh sách loại trừ
     let candidates = FALLBACK_CATALOG.filter(
@@ -126,10 +166,10 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
     )
     if (candidates.length === 0) candidates = [...FALLBACK_CATALOG]
 
-    // 1. Tìm theo từ khóa trong input nếu có
-    let matched = candidates.find((m) =>
-      m.keywords.some((k) => text.includes(k))
-    )
+    // 1. Tìm theo từ khóa hoặc tên phim trong input nếu có
+    let matched =
+      candidates.find((m) => text.includes(m.title.toLowerCase())) ||
+      candidates.find((m) => m.keywords.some((k) => text.includes(k)))
 
     // 2. Tìm theo mood đã chọn nếu có
     if (!matched && mood) {
@@ -146,12 +186,33 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
       reply = `Dựa trên ý kiến "${input.trim()}" của bạn, AI xin gợi ý ngay bộ phim "${chosen.title}" rất phù hợp với gu thưởng thức của bạn!`
     }
 
+    const poster = resolvePoster(chosen.title)
+    const matchedStatic = NOW_SHOWING_MOVIES.find(
+      (m) => m.title.toLowerCase() === chosen.title.toLowerCase()
+    )
+
     return {
+      id: matchedStatic?.id || "1",
       title: chosen.title,
       genre: chosen.genre,
+      rating: matchedStatic?.rating || "T13",
+      duration: matchedStatic?.duration,
+      posterUrl: poster,
       matchScore: chosen.matchScore,
       aiReply: reply,
       reason: chosen.reason,
+      displayMode: "single",
+      recommendedMovies: [
+        {
+          id: matchedStatic?.id || "1",
+          title: chosen.title,
+          rating: matchedStatic?.rating || "T13",
+          genre: chosen.genre,
+          duration: matchedStatic?.duration,
+          synopsis: chosen.reason,
+          posterUrl: poster,
+        },
+      ],
     }
   }
 
@@ -176,18 +237,24 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
 
       if (res.success && res.data) {
         setRecommendation(res.data)
-        setRecommendedHistory((prev) => [...new Set([...prev, res.data!.title])])
+        if (res.data.displayMode !== "list") {
+          setRecommendedHistory((prev) => [...new Set([...prev, res.data!.title])])
+        }
       } else {
         setIsFallback(true)
         const fallback = getSmartFallback(selectedMood, customInput, excludes)
         setRecommendation(fallback)
-        setRecommendedHistory((prev) => [...new Set([...prev, fallback.title])])
+        if (fallback.displayMode !== "list") {
+          setRecommendedHistory((prev) => [...new Set([...prev, fallback.title])])
+        }
       }
     } catch {
       setIsFallback(true)
       const fallback = getSmartFallback(selectedMood, customInput, excludes)
       setRecommendation(fallback)
-      setRecommendedHistory((prev) => [...new Set([...prev, fallback.title])])
+      if (fallback.displayMode !== "list") {
+        setRecommendedHistory((prev) => [...new Set([...prev, fallback.title])])
+      }
     } finally {
       setAnalyzing(false)
     }
@@ -203,7 +270,7 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl border border-[#2b442e] bg-[#0d1610] shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-3xl max-h-[92vh] flex flex-col rounded-2xl border border-[#2b442e] bg-[#0d1610] shadow-2xl overflow-hidden">
         {/* Glow hiệu ứng nền */}
         <div className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-[#caef6b]/15 blur-2xl" />
 
@@ -366,63 +433,162 @@ export const AIMoodModal: React.FC<AIMoodModalProps> = ({
                 </div>
               )}
 
-              {/* Thông tin phim đề xuất */}
-              <div className="flex items-start justify-between gap-3 border-b border-[#23452b] pb-3">
-                <div className="space-y-1">
-                  <span className="inline-flex items-center gap-1 rounded bg-[#caef6b]/15 px-2 py-0.5 text-[10px] font-bold text-[#caef6b] border border-[#caef6b]/30">
-                    <CheckCircle2 className="size-3" />
-                    Phù hợp nhất ({recommendation.matchScore}% tương thích)
-                  </span>
-                  <h4 className="text-base font-bold text-white flex items-center gap-2 pt-1">
-                    <Film className="size-4 text-[#caef6b]" />
-                    {recommendation.title}
-                  </h4>
-                  <p className="text-xs text-[#9ba9ba]">{recommendation.genre}</p>
+              {/* Trường hợp 1: Danh sách nhiều phim (6 phim đang chiếu) */}
+              {recommendation.displayMode === "list" &&
+              recommendation.recommendedMovies &&
+              recommendation.recommendedMovies.length > 1 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-[#23452b] pb-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#caef6b]">
+                      <Film className="size-4" />
+                      Danh sách {recommendation.recommendedMovies.length} phim đang chiếu tại rạp
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    {recommendation.recommendedMovies.map((item) => {
+                      const imgSrc = resolvePoster(item.title, item.id, item.posterUrl)
+                      return (
+                        <div
+                          key={`${item.id}-${item.title}`}
+                          className="flex flex-col justify-between overflow-hidden rounded-xl border border-[#23452b] bg-[#0e1b11] p-2.5 hover:border-[#caef6b]/50 transition-all"
+                        >
+                          <div>
+                            <div className="relative h-36 w-full overflow-hidden rounded-lg bg-[#090d14]">
+                              <img
+                                src={imgSrc}
+                                alt={item.title}
+                                className="h-full w-full object-cover"
+                              />
+                              {item.rating && (
+                                <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-[#caef6b] border border-[#caef6b]/40">
+                                  {item.rating}
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="mt-2 line-clamp-1 text-xs font-bold text-white">
+                              {item.title}
+                            </h4>
+                            <p className="mt-0.5 line-clamp-1 text-[10px] text-[#caef6b]">
+                              {item.genre}
+                              {item.duration ? ` · ${item.duration}` : ""}
+                            </p>
+                            {item.synopsis && (
+                              <p className="mt-1 line-clamp-2 text-[11px] text-[#9ba9ba] leading-snug">
+                                {item.synopsis}
+                              </p>
+                            )}
+                          </div>
+                          <Button
+                            onClick={() => {
+                              if (onSelectMovie) onSelectMovie(item.title)
+                              onClose()
+                            }}
+                            className="mt-2.5 h-8 w-full rounded-lg bg-[#caef6b] text-[11px] font-bold text-[#090d14] hover:bg-[#b8df5b] cursor-pointer"
+                          >
+                            <span>Đặt vé ngay</span>
+                            <ArrowRight className="size-3 ml-1" />
+                          </Button>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap justify-end gap-2 pt-1">
+                    <button
+                      onClick={handleReset}
+                      className="h-9 px-3 rounded-lg border border-[#23452b] bg-[#122015] text-xs font-medium text-[#9ba9ba] hover:text-white hover:bg-[#1a3320] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Nhập lại</span>
+                    </button>
+                    <button
+                      onClick={onClose}
+                      className="h-9 px-3 rounded-lg border border-red-500/30 bg-red-950/20 text-xs font-semibold text-red-400 hover:text-white hover:bg-red-900/40 hover:border-red-500/50 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <X className="size-3.5" />
+                      <span>Thoát</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* Trường hợp 2: Hiển thị 1 bộ phim cụ thể kèm ảnh poster */}
+                  <div className="flex flex-col sm:flex-row gap-4 border-b border-[#23452b] pb-3.5">
+                    <div className="relative h-44 w-32 shrink-0 overflow-hidden rounded-xl border border-[#23452b] bg-[#090d14] mx-auto sm:mx-0 shadow-lg">
+                      <img
+                        src={resolvePoster(
+                          recommendation.title,
+                          recommendation.id,
+                          recommendation.posterUrl ||
+                            recommendation.recommendedMovies?.[0]?.posterUrl
+                        )}
+                        alt={recommendation.title}
+                        className="h-full w-full object-cover"
+                      />
+                      {recommendation.rating && (
+                        <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-[#caef6b] border border-[#caef6b]/40">
+                          {recommendation.rating}
+                        </span>
+                      )}
+                    </div>
 
-              {/* Lý do chọn */}
-              <div className="text-xs text-[#d3dce7] leading-relaxed bg-[#0e1b11] p-3 rounded-lg border border-[#1d3423]">
-                <span className="font-semibold text-white">💡 Phân tích & Lý do gợi ý:</span>{" "}
-                {recommendation.reason}
-              </div>
+                    <div className="flex-1 space-y-2">
+                      <span className="inline-flex items-center gap-1 rounded bg-[#caef6b]/15 px-2 py-0.5 text-[10px] font-bold text-[#caef6b] border border-[#caef6b]/30">
+                        <CheckCircle2 className="size-3" />
+                        Phù hợp nhất ({recommendation.matchScore}% tương thích)
+                      </span>
+                      <h4 className="text-base font-bold text-white flex items-center gap-2">
+                        <Film className="size-4 text-[#caef6b] shrink-0" />
+                        <span>{recommendation.title}</span>
+                      </h4>
+                      <p className="text-xs text-[#9ba9ba]">{recommendation.genre}</p>
 
-              {/* Action buttons */}
-              <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                <Button
-                  onClick={() => {
-                    if (onSelectMovie) onSelectMovie(recommendation.title)
-                    onClose()
-                  }}
-                  className="flex-1 h-9 rounded-lg bg-[#caef6b] text-xs font-bold text-[#090d14] hover:bg-[#b8df5b] shadow-sm cursor-pointer"
-                >
-                  <span>Đặt vé phim {recommendation.title} ngay</span>
-                  <ArrowRight className="size-3.5 ml-1.5" />
-                </Button>
-                <button
-                  onClick={() => handleAnalyze(true)}
-                  disabled={analyzing}
-                  className="h-9 px-3 rounded-lg border border-[#caef6b]/40 bg-[#172e1c] text-xs font-semibold text-[#caef6b] hover:bg-[#203e27] hover:text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                  title="Gợi ý một bộ phim khác phù hợp hơn"
-                >
-                  <RotateCcw className={`size-3.5 ${analyzing ? "animate-spin" : ""}`} />
-                  <span>Đổi phim khác</span>
-                </button>
-                <button
-                  onClick={handleReset}
-                  className="h-9 px-3 rounded-lg border border-[#23452b] bg-[#122015] text-xs font-medium text-[#9ba9ba] hover:text-white hover:bg-[#1a3320] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <span>Nhập lại</span>
-                </button>
-                <button
-                  onClick={onClose}
-                  className="h-9 px-3 rounded-lg border border-red-500/30 bg-red-950/20 text-xs font-semibold text-red-400 hover:text-white hover:bg-red-900/40 hover:border-red-500/50 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                  title="Thoát giao diện gợi ý"
-                >
-                  <X className="size-3.5" />
-                  <span>Thoát</span>
-                </button>
-              </div>
+                      {/* Lý do chọn */}
+                      <div className="text-xs text-[#d3dce7] leading-relaxed bg-[#0e1b11] p-3 rounded-lg border border-[#1d3423]">
+                        <span className="font-semibold text-white">💡 Phân tích & Lý do gợi ý:</span>{" "}
+                        {recommendation.reason}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Action buttons */}
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <Button
+                      onClick={() => {
+                        if (onSelectMovie) onSelectMovie(recommendation.title)
+                        onClose()
+                      }}
+                      className="flex-1 h-9 rounded-lg bg-[#caef6b] text-xs font-bold text-[#090d14] hover:bg-[#b8df5b] shadow-sm cursor-pointer"
+                    >
+                      <span>Đặt vé phim {recommendation.title} ngay</span>
+                      <ArrowRight className="size-3.5 ml-1.5" />
+                    </Button>
+                    <button
+                      onClick={() => handleAnalyze(true)}
+                      disabled={analyzing}
+                      className="h-9 px-3 rounded-lg border border-[#caef6b]/40 bg-[#172e1c] text-xs font-semibold text-[#caef6b] hover:bg-[#203e27] hover:text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Gợi ý một bộ phim khác phù hợp hơn"
+                    >
+                      <RotateCcw className={`size-3.5 ${analyzing ? "animate-spin" : ""}`} />
+                      <span>Đổi phim khác</span>
+                    </button>
+                    <button
+                      onClick={handleReset}
+                      className="h-9 px-3 rounded-lg border border-[#23452b] bg-[#122015] text-xs font-medium text-[#9ba9ba] hover:text-white hover:bg-[#1a3320] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Nhập lại</span>
+                    </button>
+                    <button
+                      onClick={onClose}
+                      className="h-9 px-3 rounded-lg border border-red-500/30 bg-red-950/20 text-xs font-semibold text-red-400 hover:text-white hover:bg-red-900/40 hover:border-red-500/50 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Thoát giao diện gợi ý"
+                    >
+                      <X className="size-3.5" />
+                      <span>Thoát</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
