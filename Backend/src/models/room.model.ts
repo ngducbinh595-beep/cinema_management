@@ -1,6 +1,16 @@
 import { pool } from "../config/db.js";
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
 
+export type SeatType = "regular" | "vip" | "sweetbox" | "disabled";
+
+export interface RoomSeatItem {
+  id?: number;
+  room_id: number;
+  row_label: string;
+  col_number: number;
+  seat_type: SeatType;
+}
+
 export interface RoomRow {
   id: number;
   cinema_id: number;
@@ -9,11 +19,13 @@ export interface RoomRow {
   total_seats: number;
   regular_count: number;
   vip_count: number;
+  sweetbox_count: number;
   format: string;
   audio: string;
   rows_count: number;
   cols_count: number;
   vip_rows: string | null;
+  sweetbox_rows: string | null;
   status: "active" | "maintenance";
   active_showtimes: number;
 }
@@ -24,20 +36,97 @@ export interface RoomInput {
   totalSeats?: number;
   regularCount?: number;
   vipCount?: number;
+  sweetboxCount?: number;
   format?: string;
   audio?: string;
   rowsCount?: number;
   colsCount?: number;
   vipRows?: string;
+  sweetboxRows?: string;
   status?: "active" | "maintenance";
+}
+
+/** Đảm bảo schema DB hỗ trợ sweetbox_count trên rooms và disabled trên seats */
+export async function initRoomSeatCustomization(): Promise<void> {
+  try {
+    const [colRows] = await pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'rooms'
+         AND COLUMN_NAME = 'sweetbox_count'`
+    );
+    if (colRows.length === 0) {
+      await pool.query(
+        "ALTER TABLE rooms ADD COLUMN sweetbox_count SMALLINT UNSIGNED NOT NULL DEFAULT 0 AFTER vip_count"
+      );
+    }
+
+    const [sbRowsCol] = await pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'rooms'
+         AND COLUMN_NAME = 'sweetbox_rows'`
+    );
+    if (sbRowsCol.length === 0) {
+      await pool.query(
+        "ALTER TABLE rooms ADD COLUMN sweetbox_rows VARCHAR(50) DEFAULT NULL AFTER vip_rows"
+      );
+    }
+
+    const [stSbCol] = await pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'showtimes'
+         AND COLUMN_NAME = 'price_sweetbox'`
+    );
+    if (stSbCol.length === 0) {
+      await pool.query(
+        "ALTER TABLE showtimes ADD COLUMN price_sweetbox DECIMAL(10,0) NOT NULL DEFAULT 140000 AFTER price_vip"
+      );
+      await pool.query("UPDATE showtimes SET price_sweetbox = price_vip + 40000 WHERE price_sweetbox = 140000");
+    }
+
+    const [ptSbCol] = await pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'pricing_tiers'
+         AND COLUMN_NAME = 'sweetbox_price'`
+    );
+    if (ptSbCol.length === 0) {
+      await pool.query(
+        "ALTER TABLE pricing_tiers ADD COLUMN sweetbox_price DECIMAL(10,0) NOT NULL DEFAULT 140000 AFTER vip_price"
+      );
+      await pool.query("UPDATE pricing_tiers SET sweetbox_price = vip_price + 40000 WHERE sweetbox_price = 140000");
+    }
+
+    const [seatColRows] = await pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_TYPE
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'seats'
+         AND COLUMN_NAME = 'seat_type'`
+    );
+    const columnType = String(seatColRows[0]?.COLUMN_TYPE || "");
+    if (columnType && !columnType.includes("'disabled'")) {
+      await pool.query(
+        "ALTER TABLE seats MODIFY COLUMN seat_type ENUM('regular','vip','sweetbox','disabled') NOT NULL DEFAULT 'regular'"
+      );
+    }
+  } catch (error) {
+    console.error("Lỗi khởi tạo cấu hình ghế tùy chỉnh:", error);
+  }
 }
 
 /** Danh sách phòng (kèm tên rạp + số suất chiếu chưa hủy) */
 export async function getRooms(cinemaId?: number): Promise<RoomRow[]> {
   let query = `
     SELECT r.id, r.cinema_id, c.name AS cinema_name, r.name,
-           r.total_seats, r.regular_count, r.vip_count,
-           r.format, r.audio, r.rows_count, r.cols_count, r.vip_rows, r.status,
+           r.total_seats, r.regular_count, r.vip_count, r.sweetbox_count,
+           r.format, r.audio, r.rows_count, r.cols_count, r.vip_rows, r.sweetbox_rows, r.status,
            (SELECT COUNT(*) FROM showtimes s
              WHERE s.room_id = r.id AND s.status <> 'cancelled') AS active_showtimes
     FROM rooms r
@@ -86,20 +175,22 @@ export async function createRoom(
 
   const [result] = await pool.query<ResultSetHeader>(
     `INSERT INTO rooms
-       (cinema_id, name, total_seats, regular_count, vip_count,
-        format, audio, rows_count, cols_count, vip_rows, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+       (cinema_id, name, total_seats, regular_count, vip_count, sweetbox_count,
+        format, audio, rows_count, cols_count, vip_rows, sweetbox_rows, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
     [
       input.cinemaId,
       input.name,
       input.totalSeats ?? 120,
       input.regularCount ?? 80,
       input.vipCount ?? 40,
+      input.sweetboxCount ?? 0,
       input.format || "2D",
       input.audio || "Dolby Atmos",
       input.rowsCount ?? 8,
       input.colsCount ?? 14,
       input.vipRows ?? "F,G",
+      input.sweetboxRows ?? null,
     ]
   );
 
@@ -127,6 +218,10 @@ export async function updateRoomById(id: number, input: RoomInput): Promise<bool
     fields.push("vip_count = ?");
     params.push(input.vipCount);
   }
+  if (input.sweetboxCount !== undefined) {
+    fields.push("sweetbox_count = ?");
+    params.push(input.sweetboxCount);
+  }
   if (input.format !== undefined) {
     fields.push("format = ?");
     params.push(input.format);
@@ -146,6 +241,10 @@ export async function updateRoomById(id: number, input: RoomInput): Promise<bool
   if (input.vipRows !== undefined) {
     fields.push("vip_rows = ?");
     params.push(input.vipRows);
+  }
+  if (input.sweetboxRows !== undefined) {
+    fields.push("sweetbox_rows = ?");
+    params.push(input.sweetboxRows || null);
   }
 
   if (fields.length === 0) return false;
@@ -205,4 +304,194 @@ export async function isRoomNameTaken(
   excludeId: number
 ): Promise<boolean> {
   return hasRoomName(name, cinemaId, excludeId);
+}
+
+function defaultSeatTypeForCoord(
+  rowLabel: string,
+  rowsCount: number,
+  vipRowsStr: string | null | undefined
+): SeatType {
+  const lastRowChar = String.fromCharCode(65 + Math.max(0, rowsCount - 1));
+  if (rowsCount >= 8 && rowLabel === lastRowChar) {
+    return "sweetbox";
+  }
+  const vipSet = new Set(
+    (vipRowsStr || "")
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean)
+  );
+  if (vipSet.has(rowLabel)) {
+    return "vip";
+  }
+  return "regular";
+}
+
+/** Lấy danh sách toàn bộ ghế theo lưới rows_count x cols_count của phòng */
+export async function getRoomSeats(roomId: number): Promise<{
+  room: RoomRow;
+  seats: RoomSeatItem[];
+} | null> {
+  const room = await findRoomById(roomId);
+  if (!room) return null;
+
+  const [existingRows] = await pool.query<RowDataPacket[]>(
+    "SELECT id, room_id, row_label, col_number, seat_type FROM seats WHERE room_id = ?",
+    [roomId]
+  );
+
+  const seatMap = new Map<string, RoomSeatItem>();
+  for (const row of existingRows) {
+    const rowLabel = String(row.row_label).trim().toUpperCase();
+    const colNumber = Number(row.col_number);
+    seatMap.set(`${rowLabel}${colNumber}`, {
+      id: Number(row.id),
+      room_id: roomId,
+      row_label: rowLabel,
+      col_number: colNumber,
+      seat_type: String(row.seat_type) as SeatType,
+    });
+  }
+
+  const seats: RoomSeatItem[] = [];
+  const rowsCount = Math.max(1, Number(room.rows_count) || 8);
+  const colsCount = Math.max(1, Number(room.cols_count) || 14);
+
+  for (let r = 0; r < rowsCount; r++) {
+    const rowLabel = String.fromCharCode(65 + r);
+    for (let c = 1; c <= colsCount; c++) {
+      const existing = seatMap.get(`${rowLabel}${c}`);
+      if (existing) {
+        seats.push(existing);
+      } else {
+        seats.push({
+          room_id: roomId,
+          row_label: rowLabel,
+          col_number: c,
+          seat_type: defaultSeatTypeForCoord(rowLabel, rowsCount, room.vip_rows),
+        });
+      }
+    }
+  }
+
+  return { room, seats };
+}
+
+/** Lưu tùy chỉnh sơ đồ ghế cho phòng và tự động cập nhật lại tổng số ghế theo từng loại */
+export async function saveRoomSeats(
+  roomId: number,
+  seatsInput: Array<{ rowLabel: string; colNumber: number; seatType: SeatType }>
+): Promise<{
+  room: RoomRow;
+  seats: RoomSeatItem[];
+  counts: { regular: number; vip: number; sweetbox: number; disabled: number; total: number };
+} | null> {
+  const room = await findRoomById(roomId);
+  if (!room) return null;
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    if (seatsInput.length > 0) {
+      const values = seatsInput.map((s) => [
+        roomId,
+        s.rowLabel.trim().toUpperCase(),
+        s.colNumber,
+        s.seatType,
+      ]);
+
+      await conn.query(
+        `INSERT INTO seats (room_id, row_label, col_number, seat_type)
+         VALUES ?
+         ON DUPLICATE KEY UPDATE seat_type = VALUES(seat_type)`,
+        [values]
+      );
+    }
+
+    // Dọn ghế dư ngoài lưới hiện tại (nếu chưa từng phát sinh đơn đặt vé)
+    await conn.query(
+      `DELETE FROM seats
+       WHERE room_id = ?
+         AND (ASCII(row_label) - 65 >= ? OR col_number > ?)
+         AND id NOT IN (SELECT seat_id FROM booking_seats)`,
+      [roomId, room.rows_count, room.cols_count]
+    );
+
+    // Đếm lại số ghế trong phạm vi lưới hiện tại
+    let regular = 0;
+    let vip = 0;
+    let sweetbox = 0;
+    let disabled = 0;
+
+    const inputMap = new Map<string, SeatType>();
+    for (const s of seatsInput) {
+      inputMap.set(`${s.rowLabel.trim().toUpperCase()}${s.colNumber}`, s.seatType);
+    }
+
+    const [dbRows] = await conn.query<RowDataPacket[]>(
+      "SELECT row_label, col_number, seat_type FROM seats WHERE room_id = ?",
+      [roomId]
+    );
+    const dbMap = new Map<string, SeatType>();
+    for (const r of dbRows) {
+      dbMap.set(`${String(r.row_label).trim().toUpperCase()}${Number(r.col_number)}`, String(r.seat_type) as SeatType);
+    }
+
+    const vipRowSet = new Set<string>();
+    const sweetboxRowSet = new Set<string>();
+    for (let r = 0; r < room.rows_count; r++) {
+      const rowLabel = String.fromCharCode(65 + r);
+      let rowVipCount = 0;
+      let rowSweetboxCount = 0;
+      for (let c = 1; c <= room.cols_count; c++) {
+        const key = `${rowLabel}${c}`;
+        const t =
+          inputMap.get(key) ||
+          dbMap.get(key) ||
+          defaultSeatTypeForCoord(rowLabel, room.rows_count, room.vip_rows);
+        if (t === "regular") regular++;
+        else if (t === "vip") {
+          vip++;
+          rowVipCount++;
+        } else if (t === "sweetbox") {
+          sweetbox++;
+          rowSweetboxCount++;
+        } else if (t === "disabled") disabled++;
+      }
+      if (rowVipCount > 0 && rowVipCount >= Math.ceil(room.cols_count / 2)) {
+        vipRowSet.add(rowLabel);
+      }
+      if (rowSweetboxCount > 0) {
+        sweetboxRowSet.add(rowLabel);
+      }
+    }
+
+    const total = regular + vip + sweetbox;
+    const vipRowsStr = Array.from(vipRowSet).join(",");
+    const sweetboxRowsStr = Array.from(sweetboxRowSet).join(",") || null;
+
+    await conn.query(
+      `UPDATE rooms
+       SET total_seats = ?, regular_count = ?, vip_count = ?, sweetbox_count = ?, vip_rows = ?, sweetbox_rows = ?
+       WHERE id = ?`,
+      [total, regular, vip, sweetbox, vipRowsStr, sweetboxRowsStr, roomId]
+    );
+
+    await conn.commit();
+
+    const refreshed = await getRoomSeats(roomId);
+    if (!refreshed) return null;
+
+    return {
+      room: refreshed.room,
+      seats: refreshed.seats,
+      counts: { regular, vip, sweetbox, disabled, total },
+    };
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
 }

@@ -14,6 +14,7 @@ export interface ShowtimeRow {
   end_time_str: string;
   price_regular: string;
   price_vip: string;
+  price_sweetbox?: string;
   format: string;
   status: "active" | "cancelled" | "full";
   total_seats?: number;
@@ -29,6 +30,7 @@ export interface CreateShowtimeInput {
   endTime: string; // HH:mm
   priceRegular?: number;
   priceVip?: number;
+  priceSweetbox?: number;
   format?: string;
 }
 
@@ -41,7 +43,7 @@ export async function getShowtimesByDate(date: string): Promise<ShowtimeRow[]> {
             CONCAT_WS(', ', c.address, c.district, c.city) AS cinema_address,
             DATE_FORMAT(s.start_time, '%H:%i') AS start_time_str,
             DATE_FORMAT(s.end_time, '%H:%i') AS end_time_str,
-            s.price_regular, s.price_vip, s.format, s.status,
+            s.price_regular, s.price_vip, s.price_sweetbox, s.format, s.status,
             (r.rows_count * r.cols_count) AS total_seats,
             (
               SELECT COUNT(DISTINCT bs.seat_id)
@@ -124,17 +126,21 @@ export async function createShowtime(
 
   const format = input.format || `${room.format} ${room.audio}`.trim();
 
+  const priceVip = input.priceVip ?? 120000;
+  const priceSweetbox = input.priceSweetbox ?? priceVip + 40000;
+
   const [result] = await pool.query<ResultSetHeader>(
     `INSERT INTO showtimes
-       (movie_id, room_id, start_time, end_time, price_regular, price_vip, format, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+       (movie_id, room_id, start_time, end_time, price_regular, price_vip, price_sweetbox, format, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
     [
       input.movieId,
       input.roomId,
       `${input.date} ${input.startTime}:00`,
       `${input.date} ${input.endTime}:00`,
       input.priceRegular ?? 90000,
-      input.priceVip ?? 120000,
+      priceVip,
+      priceSweetbox,
       format,
     ]
   );

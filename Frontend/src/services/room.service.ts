@@ -1,5 +1,27 @@
 import { apiRequest, type ApiResponse } from "./api";
 
+export type SeatType = "regular" | "vip" | "sweetbox" | "disabled";
+
+export interface RoomSeatItem {
+  id?: number;
+  room_id: number;
+  row_label: string;
+  col_number: number;
+  seat_type: SeatType;
+}
+
+export interface RoomSeatsData {
+  room: AdminRoom;
+  seats: RoomSeatItem[];
+  counts?: {
+    regular: number;
+    vip: number;
+    sweetbox: number;
+    disabled: number;
+    total: number;
+  };
+}
+
 export interface AdminRoom {
   id: number;
   cinema_id: number;
@@ -8,11 +30,13 @@ export interface AdminRoom {
   total_seats: number;
   regular_count: number;
   vip_count: number;
+  sweetbox_count?: number;
   format: string;
   audio: string;
   rows_count: number;
   cols_count: number;
   vip_rows: string | null;
+  sweetbox_rows?: string | null;
   status: "active" | "maintenance";
   active_showtimes: number;
 }
@@ -23,11 +47,13 @@ export interface RoomPayload {
   totalSeats?: number;
   regularCount?: number;
   vipCount?: number;
+  sweetboxCount?: number;
   format?: string;
   audio?: string;
   rowsCount?: number;
   colsCount?: number;
   vipRows?: string;
+  sweetboxRows?: string;
 }
 
 export interface RoomMutationResponse {
@@ -147,5 +173,21 @@ export const roomService = {
       method: "PUT",
       body: JSON.stringify({ status }),
     }) as unknown as Promise<RoomMutationResponse>;
+  },
+
+  /** Lấy sơ đồ ghế chi tiết của phòng */
+  async getRoomSeats(roomId: number): Promise<ApiResponse<RoomSeatsData>> {
+    return apiRequest<RoomSeatsData>(`/rooms/${roomId}/seats`);
+  },
+
+  /** Admin: lưu tùy chỉnh sơ đồ ghế (Thường, VIP, Sweetbox, Bỏ trống) */
+  async updateRoomSeats(
+    roomId: number,
+    seats: Array<{ rowLabel: string; colNumber: number; seatType: SeatType }>
+  ): Promise<ApiResponse<RoomSeatsData>> {
+    return apiRequest<RoomSeatsData>(`/rooms/${roomId}/seats`, {
+      method: "PUT",
+      body: JSON.stringify({ seats }),
+    });
   },
 };

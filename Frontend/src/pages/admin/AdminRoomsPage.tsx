@@ -7,13 +7,19 @@ import {
     AlertTriangle,
     Power,
     X,
+    Armchair,
+    Crown,
+    Heart,
+    Ban,
+    Save,
+    RotateCcw,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { AddRoomModal } from "@/components/admin/AddRoomModal"
-import { roomService, type AdminRoom } from "@/services/room.service"
+import { roomService, type AdminRoom, type SeatType } from "@/services/room.service"
 
 const PRICING_TIERS = [
     {
@@ -58,9 +64,41 @@ export const AdminRoomsPage = () => {
     const [formFormat, setFormFormat] = useState("2D")
     const [formAudio, setFormAudio] = useState("Dolby Atmos")
     const [formVipRows, setFormVipRows] = useState("F,G")
+    const [formSweetboxRows, setFormSweetboxRows] = useState("")
     const [formTotalSeats, setFormTotalSeats] = useState("120")
     const [formRegularCount, setFormRegularCount] = useState("80")
     const [formVipCount, setFormVipCount] = useState("40")
+    const [formSweetboxCount, setFormSweetboxCount] = useState("0")
+
+    // State chỉnh sửa sơ đồ ghế tùy chỉnh
+    const [seatMap, setSeatMap] = useState<Record<string, SeatType>>({})
+    const [activeBrush, setActiveBrush] = useState<SeatType>("sweetbox")
+    const [isLoadingSeats, setIsLoadingSeats] = useState(false)
+    const [isSavingSeats, setIsSavingSeats] = useState(false)
+    const [hasSeatChanges, setHasSeatChanges] = useState(false)
+
+    const loadSeatMap = useCallback(async (roomId: number) => {
+        setIsLoadingSeats(true)
+        const res = await roomService.getRoomSeats(roomId)
+        if (res.success && res.data?.seats) {
+            const nextMap: Record<string, SeatType> = {}
+            const sweetboxRowSet = new Set<string>()
+            let sbCount = 0
+            for (const s of res.data.seats) {
+                const rLabel = s.row_label.toUpperCase()
+                nextMap[`${rLabel}${s.col_number}`] = s.seat_type
+                if (s.seat_type === "sweetbox") {
+                    sweetboxRowSet.add(rLabel)
+                    sbCount++
+                }
+            }
+            setSeatMap(nextMap)
+            setFormSweetboxRows(Array.from(sweetboxRowSet).sort().join(","))
+            setFormSweetboxCount(String(sbCount))
+            setHasSeatChanges(false)
+        }
+        setIsLoadingSeats(false)
+    }, [])
 
     const applyRoomToForm = (room: AdminRoom) => {
         setSelectedId(room.id)
@@ -73,7 +111,9 @@ export const AdminRoomsPage = () => {
         setFormTotalSeats(String(room.total_seats))
         setFormRegularCount(String(room.regular_count))
         setFormVipCount(String(room.vip_count))
+        setFormSweetboxCount(String(room.sweetbox_count || 0))
         setNotice(null)
+        void loadSeatMap(room.id)
     }
 
     const loadRooms = useCallback(async (keepId?: number | null) => {
@@ -114,24 +154,72 @@ export const AdminRoomsPage = () => {
         setError(null)
         setNotice(null)
 
+        const parsedRows = Math.min(Math.max(Number(formRows) || 8, 1), 20)
+        const parsedCols = Math.min(Math.max(Number(formCols) || 14, 1), 20)
+        const nextRowLabels = Array.from({ length: parsedRows }, (_, index) =>
+            String.fromCharCode(65 + index)
+        )
+        const nextVipSet = new Set(
+            formVipRows
+                .split(",")
+                .map((r) => r.trim().toUpperCase())
+                .filter(Boolean)
+        )
+        const nextSweetboxSet = new Set(
+            formSweetboxRows
+                .split(",")
+                .map((r) => r.trim().toUpperCase())
+                .filter(Boolean)
+        )
+
+        // Đồng bộ sơ đồ ghế theo hàng VIP / Sweetbox trong form (giữ ghế disabled nếu có)
+        const seatsPayload: Array<{ rowLabel: string; colNumber: number; seatType: SeatType }> = []
+        let calcRegular = 0
+        let calcVip = 0
+        let calcSweetbox = 0
+
+        for (const r of nextRowLabels) {
+            for (let c = 1; c <= parsedCols; c++) {
+                const key = `${r}${c}`
+                let st: SeatType
+                if (seatMap[key] === "disabled") {
+                    st = "disabled"
+                } else if (nextSweetboxSet.has(r)) {
+                    st = "sweetbox"
+                } else if (nextVipSet.has(r)) {
+                    st = "vip"
+                } else {
+                    st = "regular"
+                }
+                if (st === "regular") calcRegular++
+                else if (st === "vip") calcVip++
+                else if (st === "sweetbox") calcSweetbox++
+
+                seatsPayload.push({ rowLabel: r, colNumber: c, seatType: st })
+            }
+        }
+
         const res = await roomService.updateRoom(selectedId, {
             name: roomName.trim(),
-            rowsCount: Number(formRows) || 8,
-            colsCount: Number(formCols) || 14,
+            rowsCount: parsedRows,
+            colsCount: parsedCols,
             format: formFormat.trim() || "2D",
             audio: formAudio.trim() || "Dolby Atmos",
             vipRows: formVipRows.trim(),
-            totalSeats: Number(formTotalSeats) || 100,
-            regularCount: Number(formRegularCount) || 0,
-            vipCount: Number(formVipCount) || 0,
+            sweetboxRows: formSweetboxRows.trim(),
+            totalSeats: calcRegular + calcVip + calcSweetbox,
+            regularCount: calcRegular,
+            vipCount: calcVip,
+            sweetboxCount: calcSweetbox,
         })
 
-        setIsSaving(false)
-
         if (res.success) {
+            await roomService.updateRoomSeats(selectedId, seatsPayload)
+            setIsSaving(false)
             await loadRooms(selectedId)
-            setNotice(res.message || "Đã lưu cấu hình phòng.")
+            setNotice(res.message || "Đã lưu cấu hình phòng và sơ đồ ghế!")
         } else {
+            setIsSaving(false)
             setError(res.message || "Không thể lưu cấu hình phòng.")
         }
     }
@@ -157,16 +245,107 @@ export const AdminRoomsPage = () => {
     const totalSeats = rooms.reduce((sum, room) => sum + room.total_seats, 0)
     const totalRegular = rooms.reduce((sum, room) => sum + room.regular_count, 0)
     const totalVip = rooms.reduce((sum, room) => sum + room.vip_count, 0)
+    const totalSweetbox = rooms.reduce((sum, room) => sum + (room.sweetbox_count || 0), 0)
 
-    const rowsCount = Number(formRows) || 8
-    const colsCount = Number(formCols) || 14
+    const rowsCount = Math.min(Number(formRows) || 8, 20)
+    const colsCount = Math.min(Number(formCols) || 14, 20)
     const vipRowLetters = formVipRows
         .split(",")
         .map((row) => row.trim().toUpperCase())
         .filter(Boolean)
-    const rowLabels = Array.from({ length: Math.min(rowsCount, 20) }, (_, index) =>
+    const rowLabels = Array.from({ length: rowsCount }, (_, index) =>
         String.fromCharCode(65 + index)
     )
+
+    const getEffectiveSeatType = (rowLabel: string, col: number): SeatType => {
+        const key = `${rowLabel}${col}`
+        if (seatMap[key]) return seatMap[key]
+        const lastRow = rowLabels[rowLabels.length - 1]
+        if (rowsCount >= 8 && rowLabel === lastRow) return "sweetbox"
+        if (vipRowLetters.includes(rowLabel)) return "vip"
+        return "regular"
+    }
+
+    const seatStats = rowLabels.reduce(
+        (acc, row) => {
+            for (let col = 1; col <= colsCount; col++) {
+                const t = getEffectiveSeatType(row, col)
+                acc[t]++
+            }
+            return acc
+        },
+        { regular: 0, vip: 0, sweetbox: 0, disabled: 0 }
+    )
+
+    const handlePaintSeat = (rowLabel: string, col: number) => {
+        const key = `${rowLabel}${col}`
+        setSeatMap((prev) => ({
+            ...prev,
+            [key]: activeBrush,
+        }))
+        setHasSeatChanges(true)
+        setNotice(null)
+    }
+
+    const handlePaintRow = (rowLabel: string) => {
+        setSeatMap((prev) => {
+            const next = { ...prev }
+            for (let col = 1; col <= colsCount; col++) {
+                next[`${rowLabel}${col}`] = activeBrush
+            }
+            return next
+        })
+        setHasSeatChanges(true)
+        setNotice(null)
+    }
+
+    const handleResetDefaultSeats = () => {
+        const next: Record<string, SeatType> = {}
+        const lastRow = rowLabels[rowLabels.length - 1]
+        for (const row of rowLabels) {
+            const defaultType: SeatType =
+                rowsCount >= 8 && row === lastRow
+                    ? "sweetbox"
+                    : vipRowLetters.includes(row)
+                        ? "vip"
+                        : "regular"
+            for (let col = 1; col <= colsCount; col++) {
+                next[`${row}${col}`] = defaultType
+            }
+        }
+        setSeatMap(next)
+        setHasSeatChanges(true)
+        setNotice(null)
+    }
+
+    const handleSaveSeats = async () => {
+        if (!selectedId) return
+        setIsSavingSeats(true)
+        setError(null)
+        setNotice(null)
+
+        const payload: Array<{ rowLabel: string; colNumber: number; seatType: SeatType }> = []
+        for (const row of rowLabels) {
+            for (let col = 1; col <= colsCount; col++) {
+                payload.push({
+                    rowLabel: row,
+                    colNumber: col,
+                    seatType: getEffectiveSeatType(row, col),
+                })
+            }
+        }
+
+        const res = await roomService.updateRoomSeats(selectedId, payload)
+        setIsSavingSeats(false)
+
+        if (res.success) {
+            setHasSeatChanges(false)
+            await loadRooms(selectedId)
+            setNotice(res.message || "Đã lưu sơ đồ ghế tùy chỉnh!")
+        } else {
+            setError(res.message || "Không thể lưu sơ đồ ghế tùy chỉnh.")
+        }
+    }
 
     return (
         <div className="space-y-8">
@@ -181,7 +360,7 @@ export const AdminRoomsPage = () => {
                     </h1>
                     <p className="mt-1 text-xs text-[#9ba9ba]">
                         {rooms.length} phòng · {totalSeats} ghế · {totalRegular} ghế thường ·{" "}
-                        {totalVip} ghế VIP
+                        {totalVip} ghế VIP{totalSweetbox > 0 ? ` · ${totalSweetbox} Sweetbox` : ""}
                     </p>
                 </div>
 
@@ -260,16 +439,80 @@ export const AdminRoomsPage = () => {
 
                 {/* Seat map */}
                 <div className="rounded-3xl border border-[#1f2c3d] bg-[#121923] p-6 shadow-xl lg:col-span-5">
-                    <div className="flex items-center justify-between border-b border-[#1f2c3d] pb-4">
-                        <h3 className="text-sm font-bold text-white">
-                            Sơ đồ ghế — {selectedRoom?.name || "—"}
-                        </h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1f2c3d] pb-4">
+                        <div>
+                            <h3 className="text-sm font-bold text-white">
+                                Tùy chỉnh sơ đồ ghế — {selectedRoom?.name || "—"}
+                            </h3>
+                            <p className="mt-0.5 text-[11px] text-[#9ba9ba]">
+                                Chọn loại ghế bên dưới rồi click vào ghế hoặc chữ cái hàng để đổi nhanh
+                            </p>
+                        </div>
                         <span className="text-[11px] font-semibold text-[#caef6b]">
-                            {rowsCount * colsCount} ghế hiển thị
+                            {seatStats.regular + seatStats.vip + seatStats.sweetbox} ghế phục vụ
                         </span>
                     </div>
 
-                    <div className="mx-auto my-8 max-w-sm text-center">
+                    {/* Brush selector */}
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                        {(
+                            [
+                                {
+                                    type: "regular" as SeatType,
+                                    label: "Thường",
+                                    count: seatStats.regular,
+                                    icon: Armchair,
+                                    activeCls: "border-white bg-[#1e293b] text-white",
+                                    idleCls: "border-[#243041] bg-[#0c121a] text-[#9ba9ba] hover:border-[#3b4d63]",
+                                },
+                                {
+                                    type: "vip" as SeatType,
+                                    label: "VIP",
+                                    count: seatStats.vip,
+                                    icon: Crown,
+                                    activeCls: "border-[#caef6b] bg-[#1a2f1c] text-[#caef6b]",
+                                    idleCls: "border-[#2a3c25] bg-[#0c121a] text-[#9ba9ba] hover:border-[#caef6b]/60",
+                                },
+                                {
+                                    type: "sweetbox" as SeatType,
+                                    label: "Sweetbox",
+                                    count: seatStats.sweetbox,
+                                    icon: Heart,
+                                    activeCls: "border-[#c084fc] bg-[#2e1065] text-[#e9d5ff]",
+                                    idleCls: "border-[#581c87] bg-[#0c121a] text-[#c084fc]/80 hover:border-[#c084fc]",
+                                },
+                                {
+                                    type: "disabled" as SeatType,
+                                    label: "Bỏ trống",
+                                    count: seatStats.disabled,
+                                    icon: Ban,
+                                    activeCls: "border-[#f87171] bg-[#2d1515] text-[#fca5a5]",
+                                    idleCls: "border-[#3f1d1d] bg-[#0c121a] text-[#9ba9ba] hover:border-[#f87171]/60",
+                                },
+                            ] as const
+                        ).map((tool) => {
+                            const Icon = tool.icon
+                            const isActive = activeBrush === tool.type
+                            return (
+                                <button
+                                    key={tool.type}
+                                    type="button"
+                                    onClick={() => setActiveBrush(tool.type)}
+                                    className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
+                                        isActive ? `${tool.activeCls} shadow-sm` : tool.idleCls
+                                    }`}
+                                >
+                                    <Icon className="size-3.5" />
+                                    <span>{tool.label}</span>
+                                    <span className="rounded bg-black/30 px-1 text-[10px] opacity-80">
+                                        {tool.count}
+                                    </span>
+                                </button>
+                            )
+                        })}
+                    </div>
+
+                    <div className="mx-auto my-6 max-w-sm text-center">
                         <div className="relative h-3 w-full overflow-hidden">
                             <div className="h-8 w-full rounded-[100%] border-t-2 border-[#caef6b]" />
                         </div>
@@ -278,45 +521,99 @@ export const AdminRoomsPage = () => {
                         </span>
                     </div>
 
-                    <div className="overflow-x-auto pb-4">
-                        <div className="flex min-w-[340px] flex-col items-center gap-1.5">
-                            {rowLabels.map((row) => {
-                                const isVip = vipRowLetters.includes(row)
-                                return (
+                    {isLoadingSeats ? (
+                        <div className="flex min-h-[220px] items-center justify-center gap-2 text-xs text-[#9ba9ba]">
+                            <Loader2 className="size-4 animate-spin text-[#caef6b]" />
+                            <span>Đang tải sơ đồ ghế...</span>
+                        </div>
+                    ) : (
+                        <div className="overflow-x-auto pb-4">
+                            <div className="flex min-w-[340px] flex-col items-center gap-1.5">
+                                {rowLabels.map((row) => (
                                     <div key={row} className="flex items-center gap-1.5">
-                                        <span className="w-4 text-[10px] font-bold text-[#9ba9ba]">{row}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => handlePaintRow(row)}
+                                            title={`Áp dụng cho cả hàng ${row}`}
+                                            className="w-5 rounded py-0.5 text-center text-[10px] font-bold text-[#9ba9ba] transition-colors hover:bg-[#1f2c3d] hover:text-white"
+                                        >
+                                            {row}
+                                        </button>
                                         <div className="flex items-center gap-1">
-                                            {Array.from({ length: Math.min(colsCount, 20) }, (_, i) => i + 1).map((col) => {
+                                            {Array.from({ length: colsCount }, (_, i) => i + 1).map((col) => {
                                                 const isAisle = col === 4 || col === 10
+                                                const type = getEffectiveSeatType(row, col)
                                                 return (
-                                                    <div
+                                                    <button
                                                         key={col}
-                                                        className={`flex size-4 items-center justify-center rounded text-[8px] font-bold sm:size-5 ${isAisle ? "mr-1.5" : ""
-                                                            } ${isVip
-                                                                ? "border border-[#2a3c25] bg-[#1a2f1c] text-[#caef6b]"
-                                                                : "border border-[#243041] bg-[#16202c] text-[#9ba9ba]"
-                                                            }`}
+                                                        type="button"
+                                                        onClick={() => handlePaintSeat(row, col)}
+                                                        title={`${row}${col} — ${
+                                                            type === "sweetbox"
+                                                                ? "Sweetbox"
+                                                                : type === "vip"
+                                                                  ? "VIP"
+                                                                  : type === "disabled"
+                                                                    ? "Bỏ trống / Lối đi"
+                                                                    : "Thường"
+                                                        } (Click để đổi)`}
+                                                        className={`flex size-5 items-center justify-center rounded text-[8px] font-bold transition-all sm:size-6 ${
+                                                            isAisle ? "mr-1.5" : ""
+                                                        } ${
+                                                            type === "sweetbox"
+                                                                ? "border border-[#7c3aed] bg-[#2e1065] text-[#e9d5ff] hover:border-[#c084fc]"
+                                                                : type === "vip"
+                                                                  ? "border border-[#2a3c25] bg-[#1a2f1c] text-[#caef6b] hover:border-[#caef6b]"
+                                                                  : type === "disabled"
+                                                                    ? "border border-dashed border-[#334155] bg-[#0b1017] text-[#475569] hover:border-[#f87171]"
+                                                                    : "border border-[#243041] bg-[#16202c] text-[#9ba9ba] hover:border-white hover:text-white"
+                                                        }`}
                                                     >
-                                                        {col}
-                                                    </div>
+                                                        {type === "disabled" ? "×" : col}
+                                                    </button>
                                                 )
                                             })}
                                         </div>
                                     </div>
-                                )
-                            })}
+                                ))}
+                            </div>
                         </div>
-                    </div>
+                    )}
 
-                    <div className="mt-6 flex items-center justify-center gap-6 border-t border-[#1f2c3d] pt-4 text-[11px] text-[#9ba9ba]">
-                        <div className="flex items-center gap-1.5">
-                            <div className="size-3 rounded border border-[#243041] bg-[#16202c]" />
-                            <span>Ghế thường</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                            <div className="size-3 rounded border border-[#2a3c25] bg-[#1a2f1c]" />
-                            <span>Ghế VIP ({vipRowLetters.join(", ") || "—"})</span>
-                        </div>
+                    {/* Action bar lưu sơ đồ ghế */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#1f2c3d] pt-4">
+                        <button
+                            type="button"
+                            onClick={handleResetDefaultSeats}
+                            disabled={isSavingSeats || !selectedRoom}
+                            className="flex items-center gap-1.5 rounded-xl border border-[#243041] bg-[#0c121a] px-3 py-2 text-[11px] font-semibold text-[#9ba9ba] transition-colors hover:border-[#3b4d63] hover:text-white disabled:opacity-50"
+                        >
+                            <RotateCcw className="size-3.5" />
+                            Đặt lại mặc định
+                        </button>
+
+                        <Button
+                            type="button"
+                            onClick={handleSaveSeats}
+                            disabled={isSavingSeats || !selectedRoom}
+                            className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                                hasSeatChanges
+                                    ? "bg-[#caef6b] text-[#090d14] hover:bg-[#b8df5b]"
+                                    : "bg-[#1e293b] text-white hover:bg-[#2a384f]"
+                            }`}
+                        >
+                            {isSavingSeats ? (
+                                <span className="flex items-center gap-1.5">
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                    Đang lưu...
+                                </span>
+                            ) : (
+                                <span className="flex items-center gap-1.5">
+                                    <Save className="size-3.5" />
+                                    {hasSeatChanges ? "Lưu sơ đồ ghế *" : "Lưu sơ đồ ghế"}
+                                </span>
+                            )}
+                        </Button>
                     </div>
                 </div>
 
@@ -381,7 +678,7 @@ export const AdminRoomsPage = () => {
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-2">
+                            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                                 <div className="space-y-1.5">
                                     <Label htmlFor="r-total">Tổng ghế</Label>
                                     <Input
@@ -409,15 +706,41 @@ export const AdminRoomsPage = () => {
                                         onChange={(e) => setFormVipCount(e.target.value)}
                                     />
                                 </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="r-sweetbox-count" className="text-[#c084fc]">
+                                        Sweetbox
+                                    </Label>
+                                    <Input
+                                        id="r-sweetbox-count"
+                                        type="number"
+                                        min={0}
+                                        value={formSweetboxCount}
+                                        onChange={(e) => setFormSweetboxCount(e.target.value)}
+                                    />
+                                </div>
                             </div>
 
-                            <div className="space-y-1.5">
-                                <Label htmlFor="r-vip">Hàng ghế VIP</Label>
-                                <Input
-                                    id="r-vip"
-                                    value={formVipRows}
-                                    onChange={(e) => setFormVipRows(e.target.value)}
-                                />
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="r-vip">Hàng ghế VIP</Label>
+                                    <Input
+                                        id="r-vip"
+                                        placeholder="VD: E,F"
+                                        value={formVipRows}
+                                        onChange={(e) => setFormVipRows(e.target.value)}
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="r-sweetbox-rows" className="text-[#c084fc]">
+                                        Hàng ghế Sweetbox
+                                    </Label>
+                                    <Input
+                                        id="r-sweetbox-rows"
+                                        placeholder="VD: G hoặc H"
+                                        value={formSweetboxRows}
+                                        onChange={(e) => setFormSweetboxRows(e.target.value)}
+                                    />
+                                </div>
                             </div>
 
                             <Button

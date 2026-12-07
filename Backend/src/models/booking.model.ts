@@ -82,6 +82,7 @@ export interface OccupiedSeatsResult {
   priceVip: number;
   priceSweetbox: number;
   format: string;
+  seatTypes: Record<string, SeatCategory | "disabled">;
 }
 
 const DEFAULT_SLOT_TIMES = ["09:30", "14:00", "16:45", "19:30", "21:50"];
@@ -408,6 +409,7 @@ export async function getMovieShowtimeSlots(params: {
        DATE_FORMAT(s.start_time, '%Y-%m-%d') AS date_iso,
        s.price_regular,
        s.price_vip,
+       s.price_sweetbox,
        s.format,
        (
          SELECT COUNT(DISTINCT bs.seat_id)
@@ -709,6 +711,7 @@ export async function getOccupiedSeats(
   const [metaRows] = await pool.query<RowDataPacket[]>(
     `SELECT
        s.id AS showtime_id,
+       s.room_id,
        r.name AS room_name,
        r.rows_count,
        r.cols_count,
@@ -721,6 +724,7 @@ export async function getOccupiedSeats(
        DATE_FORMAT(s.start_time, '%d/%m/%Y') AS show_date_str,
        s.price_regular,
        s.price_vip,
+       s.price_sweetbox,
        s.format
      FROM showtimes s
      JOIN rooms r ON r.id = s.room_id
@@ -731,13 +735,41 @@ export async function getOccupiedSeats(
   );
 
   const meta = metaRows[0];
+  const roomId = Number(meta?.room_id) || 0;
   const rowsCount = Number(meta?.rows_count) || 8;
   const colsCount = Number(meta?.cols_count) || 14;
   const vipRows = String(meta?.vip_rows || "E,F,G");
   const priceRegular = Number(meta?.price_regular) || 90000;
   const priceVip = Number(meta?.price_vip) || 120000;
-  const priceSweetbox = priceVip + 40000;
-  const totalSeats = rowsCount * colsCount;
+  const priceSweetbox = Number(meta?.price_sweetbox) || priceVip + 40000;
+
+  // Đọc cấu hình loại ghế tùy chỉnh từ bảng seats (nếu phòng đã tùy chỉnh)
+  const seatTypes: Record<string, SeatCategory | "disabled"> = {};
+  let disabledCount = 0;
+
+  if (roomId > 0) {
+    const [customSeatRows] = await pool.query<RowDataPacket[]>(
+      "SELECT row_label, col_number, seat_type FROM seats WHERE room_id = ?",
+      [roomId]
+    );
+    const customMap = new Map<string, SeatCategory | "disabled">();
+    for (const sr of customSeatRows) {
+      const code = `${String(sr.row_label).trim().toUpperCase()}${Number(sr.col_number)}`;
+      customMap.set(code, String(sr.seat_type) as SeatCategory | "disabled");
+    }
+
+    for (let r = 0; r < rowsCount; r++) {
+      const rowLabel = String.fromCharCode(65 + r);
+      for (let c = 1; c <= colsCount; c++) {
+        const code = `${rowLabel}${c}`;
+        const resolvedType = customMap.get(code) || classifySeatForRoom(code, rowsCount, vipRows);
+        seatTypes[code] = resolvedType;
+        if (resolvedType === "disabled") disabledCount++;
+      }
+    }
+  }
+
+  const totalSeats = Math.max(0, rowsCount * colsCount - disabledCount);
 
   // Ghế thực tế đã bán của ĐÚNG suất chiếu showtimeId trong MySQL
   const [soldRows] = await pool.query<RowDataPacket[]>(
@@ -793,6 +825,7 @@ export async function getOccupiedSeats(
     priceVip,
     priceSweetbox,
     format: String(meta?.format || "2D Dolby Atmos"),
+    seatTypes,
   };
 }
 
@@ -811,7 +844,7 @@ export async function lockSeatsWithPriceCalculation(params: {
 
   // Lấy cấu hình phòng & giá vé của suất chiếu
   const [stRows] = await pool.query<RowDataPacket[]>(
-    `SELECT s.price_regular, s.price_vip, r.rows_count, r.vip_rows
+    `SELECT s.room_id, s.price_regular, s.price_vip, s.price_sweetbox, r.rows_count, r.vip_rows
      FROM showtimes s
      JOIN rooms r ON r.id = s.room_id
      WHERE s.id = ?
@@ -819,11 +852,25 @@ export async function lockSeatsWithPriceCalculation(params: {
     [showtimeId]
   );
   const stMeta = stRows[0];
+  const roomId = Number(stMeta?.room_id) || 0;
   const rowsCount = Number(stMeta?.rows_count) || 8;
   const vipRows = String(stMeta?.vip_rows || "E,F,G");
   const regularPrice = Number(stMeta?.price_regular) || params.regularPrice || 90000;
   const vipPrice = Number(stMeta?.price_vip) || params.vipPrice || 120000;
-  const sweetboxPrice = vipPrice + 40000;
+  const sweetboxPrice = Number(stMeta?.price_sweetbox) || vipPrice + 40000;
+
+  // Tra cứu loại ghế tùy chỉnh trong DB (nếu có)
+  const customSeatMap = new Map<string, SeatCategory | "disabled">();
+  if (roomId > 0) {
+    const [customRows] = await pool.query<RowDataPacket[]>(
+      "SELECT row_label, col_number, seat_type FROM seats WHERE room_id = ?",
+      [roomId]
+    );
+    for (const sr of customRows) {
+      const code = `${String(sr.row_label).trim().toUpperCase()}${Number(sr.col_number)}`;
+      customSeatMap.set(code, String(sr.seat_type) as SeatCategory | "disabled");
+    }
+  }
 
   const emptyBreakdown: PriceBreakdown = {
     regularCount: 0,
@@ -901,9 +948,15 @@ export async function lockSeatsWithPriceCalculation(params: {
   let regularCount = 0;
   let vipCount = 0;
   let sweetboxCount = 0;
+  const disabledSeats: string[] = [];
 
   const seatDetails: SeatCalculation[] = normalizedSeats.map((seat) => {
-    const category = classifySeatForRoom(seat, rowsCount, vipRows);
+    const customType = customSeatMap.get(seat);
+    if (customType === "disabled") {
+      disabledSeats.push(seat);
+      return { seatCode: seat, type: "regular", price: regularPrice };
+    }
+    const category: SeatCategory = customType || classifySeatForRoom(seat, rowsCount, vipRows);
     if (category === "sweetbox") {
       sweetboxCount++;
       return { seatCode: seat, type: "sweetbox", price: sweetboxPrice };
@@ -915,6 +968,20 @@ export async function lockSeatsWithPriceCalculation(params: {
     regularCount++;
     return { seatCode: seat, type: "regular", price: regularPrice };
   });
+
+  if (disabledSeats.length > 0) {
+    return {
+      success: false,
+      message: `Ghế [${disabledSeats.join(", ")}] hiện không khả dụng (lối đi/bảo trì). Vui lòng chọn ghế khác!`,
+      showtimeId,
+      lockedSeats: [],
+      totalPrice: 0,
+      breakdown: emptyBreakdown,
+      expiresInSeconds: 0,
+      expiresAt: new Date().toISOString(),
+      conflictingSeats: disabledSeats,
+    };
+  }
 
   const regularTotal = regularCount * regularPrice;
   const vipTotal = vipCount * vipPrice;
