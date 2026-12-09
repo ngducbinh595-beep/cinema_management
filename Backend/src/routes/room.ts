@@ -96,6 +96,67 @@ function normalizeRoomInput(body: Record<string, unknown>): {
   return { data };
 }
 
+function parseRowList(raw?: string | null): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of String(raw || "").split(",")) {
+    const token = part.trim().toUpperCase();
+    if (token && !seen.has(token)) {
+      seen.add(token);
+      result.push(token);
+    }
+  }
+  return result;
+}
+
+/** Kiểm tra danh sách hàng VIP và Sweetbox: không vượt quá số hàng (A..lastRow) và không trùng nhau */
+function validateRowLists(
+  rowsCount: number,
+  vipRowsStr?: string | null,
+  sweetboxRowsStr?: string | null
+): { vipRows: string; sweetboxRows: string; error?: string } {
+  const maxRows = Math.min(Math.max(rowsCount, 1), 26);
+  const lastRow = String.fromCharCode(65 + maxRows - 1);
+  const vipList = parseRowList(vipRowsStr);
+  const sbList = parseRowList(sweetboxRowsStr);
+
+  const isValidRow = (token: string) => {
+    if (!/^[A-Z]$/.test(token)) return false;
+    const idx = token.charCodeAt(0) - 65;
+    return idx >= 0 && idx < maxRows;
+  };
+
+  const badVip = vipList.filter((t) => !isValidRow(t));
+  if (badVip.length > 0) {
+    return {
+      vipRows: vipList.join(","),
+      sweetboxRows: sbList.join(","),
+      error: `Hàng ghế VIP [${badVip.join(", ")}] vượt quá số hàng của phòng (A–${lastRow})!`,
+    };
+  }
+
+  const badSb = sbList.filter((t) => !isValidRow(t));
+  if (badSb.length > 0) {
+    return {
+      vipRows: vipList.join(","),
+      sweetboxRows: sbList.join(","),
+      error: `Hàng ghế Sweetbox [${badSb.join(", ")}] vượt quá số hàng của phòng (A–${lastRow})!`,
+    };
+  }
+
+  const sbSet = new Set(sbList);
+  const overlap = vipList.filter((t) => sbSet.has(t));
+  if (overlap.length > 0) {
+    return {
+      vipRows: vipList.join(","),
+      sweetboxRows: sbList.join(","),
+      error: `Hàng [${overlap.join(", ")}] không thể vừa là VIP vừa là Sweetbox!`,
+    };
+  }
+
+  return { vipRows: vipList.join(","), sweetboxRows: sbList.join(",") };
+}
+
 // GET /api/rooms?cinemaId=1 - Danh sách phòng (công khai) kèm số suất chiếu
 roomRouter.get("/", async (req, res) => {
   try {
@@ -151,6 +212,19 @@ roomRouter.post("/", authenticateToken, requireManagerOrAdmin, async (req, res) 
       return res.status(400).json({ success: false, message: "Vui lòng nhập tên phòng!" });
     }
 
+    const rowCheck = validateRowLists(
+      data.rowsCount ?? 8,
+      data.vipRows ?? "F,G",
+      data.sweetboxRows ?? ""
+    );
+    if (rowCheck.error) {
+      return res.status(400).json({ success: false, message: rowCheck.error });
+    }
+    data.vipRows = rowCheck.vipRows;
+    if (data.sweetboxRows !== undefined) {
+      data.sweetboxRows = rowCheck.sweetboxRows;
+    }
+
     const result = await createRoom({
       ...data,
       name: data.name,
@@ -199,6 +273,16 @@ roomRouter.put("/:id", authenticateToken, requireManagerOrAdmin, async (req, res
         return res.status(409).json({ success: false, message: "Tên phòng này đã tồn tại trong rạp!" });
       }
     }
+
+    const effectiveRowsCount = data.rowsCount ?? existing.rows_count;
+    const effectiveVipRows = data.vipRows !== undefined ? data.vipRows : existing.vip_rows;
+    const effectiveSbRows = data.sweetboxRows !== undefined ? data.sweetboxRows : existing.sweetbox_rows;
+    const rowCheck = validateRowLists(effectiveRowsCount, effectiveVipRows, effectiveSbRows);
+    if (rowCheck.error) {
+      return res.status(400).json({ success: false, message: rowCheck.error });
+    }
+    if (data.vipRows !== undefined) data.vipRows = rowCheck.vipRows;
+    if (data.sweetboxRows !== undefined) data.sweetboxRows = rowCheck.sweetboxRows;
 
     const updated = await updateRoomById(id, data);
     if (!updated) {

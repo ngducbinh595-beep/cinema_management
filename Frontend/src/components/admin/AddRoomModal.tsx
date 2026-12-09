@@ -34,6 +34,42 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
       return
     }
 
+    const rCount = Math.min(Math.max(Number(rows) || 8, 1), 20)
+    const cCount = Math.min(Math.max(Number(cols) || 14, 1), 20)
+    const lastRowChar = String.fromCharCode(65 + rCount - 1)
+    const parseRowTokens = (raw: string) =>
+      Array.from(
+        new Set(
+          raw
+            .split(",")
+            .map((r) => r.trim().toUpperCase())
+            .filter(Boolean)
+        )
+      )
+    const vipList = parseRowTokens(vipRows)
+    const sbList = parseRowTokens(sweetboxRows)
+    const isValidRowToken = (t: string) => {
+      if (!/^[A-Z]$/.test(t)) return false
+      const idx = t.charCodeAt(0) - 65
+      return idx >= 0 && idx < rCount
+    }
+
+    const invalidVip = vipList.filter((t) => !isValidRowToken(t))
+    if (invalidVip.length > 0) {
+      setError(`Hàng ghế VIP [${invalidVip.join(", ")}] vượt quá số hàng của phòng (A–${lastRowChar}).`)
+      return
+    }
+    const invalidSb = sbList.filter((t) => !isValidRowToken(t))
+    if (invalidSb.length > 0) {
+      setError(`Hàng ghế Sweetbox [${invalidSb.join(", ")}] vượt quá số hàng của phòng (A–${lastRowChar}).`)
+      return
+    }
+    const overlapRows = vipList.filter((t) => sbList.includes(t))
+    if (overlapRows.length > 0) {
+      setError(`Hàng [${overlapRows.join(", ")}] không thể vừa là VIP vừa là Sweetbox.`)
+      return
+    }
+
     setIsSaving(true)
     setError(null)
 
@@ -42,30 +78,19 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
       name: name.trim(),
       format: format.trim() || "2D",
       audio: audio.trim() || "Dolby Atmos",
-      rowsCount: Number(rows) || 8,
-      colsCount: Number(cols) || 14,
-      totalSeats: Number(totalSeats) || Number(rows) * Number(cols) || 112,
+      rowsCount: rCount,
+      colsCount: cCount,
+      totalSeats: Number(totalSeats) || rCount * cCount,
       regularCount: Number(regularCount) || 0,
       vipCount: Number(vipCount) || 0,
       sweetboxCount: Number(sweetboxCount) || 0,
-      vipRows: vipRows.trim(),
+      vipRows: vipList.join(","),
+      sweetboxRows: sbList.join(","),
     })
 
     if (res.success && res.room) {
-      const rCount = Math.min(Math.max(Number(rows) || 8, 1), 20)
-      const cCount = Math.min(Math.max(Number(cols) || 14, 1), 20)
-      const vipSet = new Set(
-        vipRows
-          .split(",")
-          .map((r) => r.trim().toUpperCase())
-          .filter(Boolean)
-      )
-      const sbSet = new Set(
-        sweetboxRows
-          .split(",")
-          .map((r) => r.trim().toUpperCase())
-          .filter(Boolean)
-      )
+      const vipSet = new Set(vipList)
+      const sbSet = new Set(sbList)
       const seatsPayload = []
       for (let r = 0; r < rCount; r++) {
         const rowLabel = String.fromCharCode(65 + r)
