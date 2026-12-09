@@ -21,6 +21,34 @@ import { Badge } from "@/components/ui/badge"
 import { AddRoomModal } from "@/components/admin/AddRoomModal"
 import { roomService, type AdminRoom, type SeatType } from "@/services/room.service"
 
+/** Chia đều và căn giữa `targetCount` ghế Sweetbox trên danh sách hàng `sbRows` */
+function distributeSweetboxSeats(
+    sbRows: string[],
+    cols: number,
+    targetCount: number
+): Map<string, Set<number>> {
+    const result = new Map<string, Set<number>>()
+    if (sbRows.length === 0 || cols <= 0) return result
+
+    const clamped = Math.max(0, Math.min(targetCount, sbRows.length * cols))
+    const base = Math.floor(clamped / sbRows.length)
+    const rem = clamped % sbRows.length
+
+    sbRows.forEach((row, idx) => {
+        const countForRow = Math.min(cols, base + (idx < rem ? 1 : 0))
+        const colSet = new Set<number>()
+        if (countForRow > 0) {
+            const startCol = Math.floor((cols - countForRow) / 2) + 1
+            for (let c = startCol; c < startCol + countForRow; c++) {
+                colSet.add(c)
+            }
+        }
+        result.set(row, colSet)
+    })
+
+    return result
+}
+
 const PRICING_TIERS = [
     {
         id: "p1",
@@ -190,6 +218,21 @@ export const AdminRoomsPage = () => {
             return
         }
 
+        const maxSbCapacity = sbList.length * parsedCols
+        const requestedSb = Number(formSweetboxCount)
+        if (sbList.length > 0 && (!Number.isInteger(requestedSb) || requestedSb < 0)) {
+            setError("Số ghế Sweetbox không hợp lệ.")
+            return
+        }
+        if (sbList.length > 0 && requestedSb > maxSbCapacity) {
+            setError(
+                `Số ghế Sweetbox (${requestedSb}) vượt quá sức chứa của ${sbList.length} hàng Sweetbox (tối đa ${maxSbCapacity} ghế).`
+            )
+            return
+        }
+        const targetSbCount = sbList.length > 0 ? (requestedSb > 0 ? requestedSb : maxSbCapacity) : 0
+        const sbColsByRow = distributeSweetboxSeats(sbList, parsedCols, targetSbCount)
+
         setIsSaving(true)
         setError(null)
         setNotice(null)
@@ -200,7 +243,7 @@ export const AdminRoomsPage = () => {
         const nextVipSet = new Set(vipList)
         const nextSweetboxSet = new Set(sbList)
 
-        // Đồng bộ sơ đồ ghế theo hàng VIP / Sweetbox trong form (giữ ghế disabled nếu có)
+        // Đồng bộ sơ đồ ghế theo hàng VIP / Sweetbox (Sweetbox căn giữa theo số lượng tùy chỉnh)
         const seatsPayload: Array<{ rowLabel: string; colNumber: number; seatType: SeatType }> = []
         let calcRegular = 0
         let calcVip = 0
@@ -210,10 +253,10 @@ export const AdminRoomsPage = () => {
             for (let c = 1; c <= parsedCols; c++) {
                 const key = `${r}${c}`
                 let st: SeatType
-                if (seatMap[key] === "disabled") {
+                if (nextSweetboxSet.has(r)) {
+                    st = sbColsByRow.get(r)?.has(c) ? "sweetbox" : "disabled"
+                } else if (seatMap[key] === "disabled") {
                     st = "disabled"
-                } else if (nextSweetboxSet.has(r)) {
-                    st = "sweetbox"
                 } else if (nextVipSet.has(r)) {
                     st = "vip"
                 } else {
@@ -789,8 +832,51 @@ export const AdminRoomsPage = () => {
                                         id="r-sweetbox-count"
                                         type="number"
                                         min={0}
+                                        max={sweetboxRowLetters.length > 0 ? sweetboxRowLetters.length * colsCount : undefined}
                                         value={formSweetboxCount}
-                                        onChange={(e) => setFormSweetboxCount(e.target.value)}
+                                        onChange={(e) => {
+                                            const val = e.target.value
+                                            setFormSweetboxCount(val)
+                                            const num = Number(val)
+                                            if (
+                                                sweetboxRowLetters.length > 0 &&
+                                                Number.isInteger(num) &&
+                                                num >= 1 &&
+                                                num <= sweetboxRowLetters.length * colsCount
+                                            ) {
+                                                const dist = distributeSweetboxSeats(
+                                                    sweetboxRowLetters,
+                                                    colsCount,
+                                                    num
+                                                )
+                                                const nextMap = buildFullSeatMap()
+                                                for (const sbRow of sweetboxRowLetters) {
+                                                    const activeCols = dist.get(sbRow)
+                                                    for (let c = 1; c <= colsCount; c++) {
+                                                        nextMap[`${sbRow}${c}`] = activeCols?.has(c)
+                                                            ? "sweetbox"
+                                                            : "disabled"
+                                                    }
+                                                }
+                                                setSeatMap(nextMap)
+                                                let reg = 0
+                                                let vip = 0
+                                                let sb = 0
+                                                for (const r of rowLabels) {
+                                                    for (let c = 1; c <= colsCount; c++) {
+                                                        const t = nextMap[`${r}${c}`]
+                                                        if (t === "regular") reg++
+                                                        else if (t === "vip") vip++
+                                                        else if (t === "sweetbox") sb++
+                                                    }
+                                                }
+                                                setFormTotalSeats(String(reg + vip + sb))
+                                                setFormRegularCount(String(reg))
+                                                setFormVipCount(String(vip))
+                                                setHasSeatChanges(true)
+                                                setNotice(null)
+                                            }
+                                        }}
                                     />
                                 </div>
                             </div>
