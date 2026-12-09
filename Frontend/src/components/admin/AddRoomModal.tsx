@@ -18,9 +18,11 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
   const [rows, setRows] = useState("8")
   const [cols, setCols] = useState("14")
   const [totalSeats, setTotalSeats] = useState("112")
-  const [regularCount, setRegularCount] = useState("72")
-  const [vipCount, setVipCount] = useState("40")
-  const [vipRows, setVipRows] = useState("F,G,H")
+  const [regularCount, setRegularCount] = useState("70")
+  const [vipCount, setVipCount] = useState("28")
+  const [sweetboxCount, setSweetboxCount] = useState("14")
+  const [vipRows, setVipRows] = useState("F,G")
+  const [sweetboxRows, setSweetboxRows] = useState("H")
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -45,15 +47,44 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
       totalSeats: Number(totalSeats) || Number(rows) * Number(cols) || 112,
       regularCount: Number(regularCount) || 0,
       vipCount: Number(vipCount) || 0,
+      sweetboxCount: Number(sweetboxCount) || 0,
       vipRows: vipRows.trim(),
     })
 
-    setIsSaving(false)
-
     if (res.success && res.room) {
+      const rCount = Math.min(Math.max(Number(rows) || 8, 1), 20)
+      const cCount = Math.min(Math.max(Number(cols) || 14, 1), 20)
+      const vipSet = new Set(
+        vipRows
+          .split(",")
+          .map((r) => r.trim().toUpperCase())
+          .filter(Boolean)
+      )
+      const sbSet = new Set(
+        sweetboxRows
+          .split(",")
+          .map((r) => r.trim().toUpperCase())
+          .filter(Boolean)
+      )
+      const seatsPayload = []
+      for (let r = 0; r < rCount; r++) {
+        const rowLabel = String.fromCharCode(65 + r)
+        const seatType = sbSet.has(rowLabel)
+          ? ("sweetbox" as const)
+          : vipSet.has(rowLabel)
+            ? ("vip" as const)
+            : ("regular" as const)
+        for (let c = 1; c <= cCount; c++) {
+          seatsPayload.push({ rowLabel, colNumber: c, seatType })
+        }
+      }
+      await roomService.updateRoomSeats(res.room.id, seatsPayload)
+      setIsSaving(false)
       onCreated(res.room)
       return
     }
+
+    setIsSaving(false)
 
     setError(res.message || "Không thể thêm phòng chiếu.")
   }
@@ -139,7 +170,7 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="space-y-1.5">
               <Label htmlFor="nr-total">Tổng ghế</Label>
               <Input
@@ -151,7 +182,7 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="nr-regular">Ghế thường</Label>
+              <Label htmlFor="nr-regular">Thường</Label>
               <Input
                 id="nr-regular"
                 type="number"
@@ -161,7 +192,7 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="nr-vip">Ghế VIP</Label>
+              <Label htmlFor="nr-vip">VIP</Label>
               <Input
                 id="nr-vip"
                 type="number"
@@ -170,16 +201,41 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
                 onChange={(e) => setVipCount(e.target.value)}
               />
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="nr-sweetbox" className="text-[#c084fc]">
+                Sweetbox
+              </Label>
+              <Input
+                id="nr-sweetbox"
+                type="number"
+                min={0}
+                value={sweetboxCount}
+                onChange={(e) => setSweetboxCount(e.target.value)}
+              />
+            </div>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="nr-vip-rows">Hàng ghế VIP</Label>
-            <Input
-              id="nr-vip-rows"
-              placeholder="F,G,H"
-              value={vipRows}
-              onChange={(e) => setVipRows(e.target.value)}
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="nr-vip-rows">Hàng ghế VIP</Label>
+              <Input
+                id="nr-vip-rows"
+                placeholder="F,G"
+                value={vipRows}
+                onChange={(e) => setVipRows(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="nr-sb-rows" className="text-[#c084fc]">
+                Hàng Sweetbox
+              </Label>
+              <Input
+                id="nr-sb-rows"
+                placeholder="H"
+                value={sweetboxRows}
+                onChange={(e) => setSweetboxRows(e.target.value)}
+              />
+            </div>
           </div>
 
           {error && (

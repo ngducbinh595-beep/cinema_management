@@ -6,7 +6,10 @@ import {
   updateRoomById,
   setRoomStatus,
   isRoomNameTaken,
+  getRoomSeats,
+  saveRoomSeats,
   type RoomInput,
+  type SeatType,
 } from "../models/room.model.js";
 import { getDetailedRevenueReport, type RevenueReportQuery } from "../models/revenue.model.js";
 import { authenticateToken, requireManagerOrAdmin } from "./auth.js";
@@ -55,6 +58,11 @@ function normalizeRoomInput(body: Record<string, unknown>): {
     if (value === null) return { data, error: "Số ghế VIP không hợp lệ!" };
     data.vipCount = value;
   }
+  if (body.sweetboxCount !== undefined) {
+    const value = parseRange(body.sweetboxCount, 0, 1000);
+    if (value === null) return { data, error: "Số ghế Sweetbox không hợp lệ!" };
+    data.sweetboxCount = value;
+  }
   if (body.rowsCount !== undefined) {
     const value = parseRange(body.rowsCount, 1, 50);
     if (!value) return { data, error: "Số hàng ghế phải từ 1 đến 50!" };
@@ -76,6 +84,7 @@ function normalizeRoomInput(body: Record<string, unknown>): {
     data.audio = audio;
   }
   if (body.vipRows !== undefined) data.vipRows = String(body.vipRows).trim();
+  if (body.sweetboxRows !== undefined) data.sweetboxRows = String(body.sweetboxRows).trim();
   if (body.status !== undefined) {
     const status = String(body.status);
     if (!["active", "maintenance"].includes(status)) {
@@ -249,6 +258,83 @@ roomRouter.put("/:id/status", authenticateToken, requireManagerOrAdmin, async (r
     return res.status(500).json({
       success: false,
       message: "Lỗi máy chủ khi đổi trạng thái phòng!",
+    });
+  }
+});
+
+// GET /api/rooms/:id/seats - Lấy sơ đồ ghế chi tiết của phòng
+roomRouter.get("/:id/seats", async (req, res) => {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "ID phòng không hợp lệ!" });
+
+    const data = await getRoomSeats(id);
+    if (!data) {
+      return res.status(404).json({ success: false, message: "Không tìm thấy phòng chiếu!" });
+    }
+
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error("Lỗi lấy sơ đồ ghế phòng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Lỗi máy chủ khi tải sơ đồ ghế phòng!",
+    });
+  }
+});
+
+// PUT /api/rooms/:id/seats (admin) - Lưu tùy chỉnh sơ đồ ghế (Thường, VIP, Sweetbox, Bỏ trống)
+roomRouter.put("/:id/seats", authenticateToken, requireManagerOrAdmin, async (req, res) => {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "ID phòng không hợp lệ!" });
+
+    const rawSeats = req.body?.seats;
+    if (!Array.isArray(rawSeats) || rawSeats.length === 0) {
+      return res.status(400).json({ success: false, message: "Danh sách ghế không hợp lệ!" });
+    }
+
+    const validTypes = new Set<SeatType>(["regular", "vip", "sweetbox", "disabled"]);
+    const normalizedSeats: Array<{ rowLabel: string; colNumber: number; seatType: SeatType }> = [];
+
+    for (const item of rawSeats) {
+      const rowLabel = String(item?.rowLabel || item?.row_label || "")
+        .trim()
+        .toUpperCase();
+      const colNumber = Number(item?.colNumber ?? item?.col_number);
+      const seatType = String(item?.seatType || item?.seat_type || "") as SeatType;
+
+      if (!/^[A-Z]{1,2}$/.test(rowLabel) || !Number.isInteger(colNumber) || colNumber < 1 || colNumber > 50) {
+        return res.status(400).json({
+          success: false,
+          message: `Tọa độ ghế không hợp lệ: ${rowLabel}${colNumber}`,
+        });
+      }
+      if (!validTypes.has(seatType)) {
+        return res.status(400).json({
+          success: false,
+          message: `Loại ghế không hợp lệ cho ${rowLabel}${colNumber}: ${seatType}`,
+        });
+      }
+
+      normalizedSeats.push({ rowLabel, colNumber, seatType });
+    }
+
+    const saved = await saveRoomSeats(id, normalizedSeats);
+    if (!saved) {
+      return res.status(404).json({ success: false, message: "Không tìm thấy phòng chiếu!" });
+    }
+
+    return res.json({
+      success: true,
+      message: `Đã lưu sơ đồ ghế tùy chỉnh (${saved.counts.total} ghế phục vụ: ${saved.counts.regular} Thường, ${saved.counts.vip} VIP, ${saved.counts.sweetbox} Sweetbox)!`,
+      data: saved,
+    });
+  } catch (error) {
+    console.error("Lỗi lưu sơ đồ ghế phòng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Lỗi máy chủ khi lưu sơ đồ ghế!",
     });
   }
 });

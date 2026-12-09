@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { testConnection } from "./config/db.js";
+import { initRoomSeatCustomization } from "./models/room.model.js";
 import aiRouter from "./routes/ai.js";
 import authRouter from "./routes/auth.js";
 import userRouter from "./routes/user.js";
@@ -42,4 +43,5 @@ app.use("/api/reviews", reviewRouter);
 app.listen(PORT, async () => {
   console.log(`🚀 Server running at http://localhost:${PORT}`);
   await testConnection();
+  await initRoomSeatCustomization();
 });

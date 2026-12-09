@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Star, Loader2, Trash2, BadgeCheck } from "lucide-react"
+import { Star, Loader2, Trash2, BadgeCheck, Ticket, Clock } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { authService, type UserProfile } from "@/services/auth.service"
@@ -77,6 +77,12 @@ export const ReviewSection = ({ movieId, movieTitle, onNotify }: ReviewSectionPr
 
   // Form
   const [myReview, setMyReview] = useState<MovieReview | null>(null)
+  const [canReview, setCanReview] = useState<boolean>(false)
+  const [eligibilityReason, setEligibilityReason] = useState<
+    "eligible" | "no_ticket" | "not_watched_yet" | null
+  >(null)
+  const [eligibilityMessage, setEligibilityMessage] = useState<string>("")
+  const [isCheckingEligibility, setIsCheckingEligibility] = useState<boolean>(false)
   const [rating, setRating] = useState(0)
   const [hoverRating, setHoverRating] = useState(0)
   const [comment, setComment] = useState("")
@@ -102,15 +108,23 @@ export const ReviewSection = ({ movieId, movieTitle, onNotify }: ReviewSectionPr
   const loadMine = useCallback(async () => {
     if (!isLoggedIn) {
       setMyReview(null)
+      setCanReview(false)
+      setEligibilityReason(null)
+      setEligibilityMessage("")
       setRating(0)
       setComment("")
       return
     }
+    setIsCheckingEligibility(true)
     const res = await reviewService.getMine(movieId)
     const mine = res.success ? res.data?.review ?? null : null
     setMyReview(mine)
+    setCanReview(Boolean(res.success && res.data?.canReview))
+    setEligibilityReason(res.data?.eligibilityReason ?? null)
+    setEligibilityMessage(res.data?.eligibilityMessage ?? "")
     setRating(mine?.rating ?? 0)
     setComment(mine?.comment ?? "")
+    setIsCheckingEligibility(false)
   }, [movieId, isLoggedIn])
 
   useEffect(() => {
@@ -237,6 +251,30 @@ export const ReviewSection = ({ movieId, movieTitle, onNotify }: ReviewSectionPr
           ) : !isCustomer ? (
             <div className="rounded-xl border border-[#243041] bg-[#16202c] p-4 text-sm text-[#9ba9ba]">
               Chỉ tài khoản khách hàng mới có thể đánh giá phim.
+            </div>
+          ) : isCheckingEligibility ? (
+            <div className="flex items-center gap-2 rounded-xl border border-[#243041] bg-[#16202c] p-4 text-xs text-[#9ba9ba]">
+              <Loader2 className="size-4 animate-spin text-[#caef6b]" />
+              <span>Đang kiểm tra lịch sử đặt vé của bạn...</span>
+            </div>
+          ) : !canReview ? (
+            <div className="flex items-start gap-3 rounded-xl border border-[#243041] bg-[#16202c] p-4 text-sm text-[#9ba9ba]">
+              {eligibilityReason === "not_watched_yet" ? (
+                <Clock className="mt-0.5 size-5 shrink-0 text-[#ffd166]" />
+              ) : (
+                <Ticket className="mt-0.5 size-5 shrink-0 text-[#caef6b]" />
+              )}
+              <div>
+                <p className="font-semibold text-white">
+                  {eligibilityReason === "not_watched_yet"
+                    ? "Bạn đã có vé — hãy quay lại sau khi xem phim"
+                    : "Cần đặt vé và xem phim để đánh giá"}
+                </p>
+                <p className="mt-1 text-xs text-[#9ba9ba]">
+                  {eligibilityMessage ||
+                    "Chỉ khán giả đã đặt vé và xem phim này tại rạp mới có thể bình luận và đánh giá."}
+                </p>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="rounded-xl border border-[#243041] bg-[#16202c] p-4">

@@ -7,6 +7,7 @@ import {
   getReviewById,
   upsertReview,
   deleteReviewById,
+  checkReviewEligibility,
 } from "../models/review.model.js";
 import { findMovieById } from "../models/movie.model.js";
 import { authenticateToken, type TokenPayload } from "./auth.js";
@@ -53,7 +54,7 @@ reviewRouter.get("/movie/:movieId", async (req, res) => {
   }
 });
 
-// GET /api/reviews/movie/:movieId/mine - Đánh giá của chính người đang đăng nhập
+// GET /api/reviews/movie/:movieId/mine - Đánh giá của chính người đang đăng nhập + quyền đánh giá
 reviewRouter.get("/movie/:movieId/mine", authenticateToken, async (req, res) => {
   try {
     const user = (req as AuthedRequest).user;
@@ -61,8 +62,19 @@ reviewRouter.get("/movie/:movieId/mine", authenticateToken, async (req, res) => 
     if (!user || !movieId) {
       return res.status(400).json({ success: false, message: "Yêu cầu không hợp lệ!" });
     }
-    const review = await getUserReview(movieId, user.id);
-    return res.json({ success: true, data: { review } });
+    const [review, eligibility] = await Promise.all([
+      getUserReview(movieId, user.id),
+      checkReviewEligibility(user.id, movieId),
+    ]);
+    return res.json({
+      success: true,
+      data: {
+        review,
+        canReview: eligibility.canReview,
+        eligibilityReason: eligibility.reason,
+        eligibilityMessage: eligibility.message,
+      },
+    });
   } catch (error) {
     console.error("Lỗi lấy đánh giá của tôi:", error);
     return res
@@ -107,6 +119,16 @@ reviewRouter.post("/", authenticateToken, async (req, res) => {
     const movie = await findMovieById(movieId);
     if (!movie) {
       return res.status(404).json({ success: false, message: "Không tìm thấy phim!" });
+    }
+
+    // Kiểm tra điều kiện: đã đặt vé thanh toán & đã đến xem phim
+    const eligibility = await checkReviewEligibility(user.id, movieId);
+    if (!eligibility.canReview) {
+      return res.status(403).json({
+        success: false,
+        message: eligibility.message,
+        reason: eligibility.reason,
+      });
     }
 
     const { id, created } = await upsertReview(user.id, movieId, rating, comment);

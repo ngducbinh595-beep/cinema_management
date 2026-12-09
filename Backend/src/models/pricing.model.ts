@@ -8,6 +8,7 @@ export interface PricingTier {
   applyDays: string;
   regularPrice: number;
   vipPrice: number;
+  sweetboxPrice: number;
   /** Khung giờ này có thể tự áp giá xuống các suất chiếu sắp tới hay không */
   canApplyToShowtimes: boolean;
 }
@@ -38,6 +39,7 @@ function mapTier(row: RowDataPacket): PricingTier {
     applyDays: String(row.apply_days),
     regularPrice: Number(row.regular_price),
     vipPrice: Number(row.vip_price),
+    sweetboxPrice: Number(row.sweetbox_price || Number(row.vip_price) + 40000),
     canApplyToShowtimes: tierKind(String(row.time_slot)) !== null,
   };
 }
@@ -52,6 +54,7 @@ export async function initPricingTable(): Promise<void> {
         apply_days VARCHAR(50) NOT NULL,
         regular_price DECIMAL(10,0) NOT NULL,
         vip_price DECIMAL(10,0) NOT NULL,
+        sweetbox_price DECIMAL(10,0) NOT NULL DEFAULT 140000,
         FOREIGN KEY (cinema_id) REFERENCES cinemas(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);

@@ -69,6 +69,7 @@ export interface OccupiedSeatsData {
   priceVip: number;
   priceSweetbox: number;
   format: string;
+  seatTypes?: Record<string, "regular" | "vip" | "sweetbox" | "disabled">;
 }
 
 export interface LockSeatsPayload {

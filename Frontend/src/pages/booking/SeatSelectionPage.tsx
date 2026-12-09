@@ -123,6 +123,9 @@ export const SeatSelectionPage = () => {
     const [rowsCount, setRowsCount] = useState<number>(8)
     const [colsCount, setColsCount] = useState<number>(14)
     const [vipRowsStr, setVipRowsStr] = useState<string>("E,F,G")
+    const [customSeatTypes, setCustomSeatTypes] = useState<
+        Record<string, "regular" | "vip" | "sweetbox" | "disabled">
+    >({})
     const [priceRegular, setPriceRegular] = useState<number>(90000)
     const [priceVip, setPriceVip] = useState<number>(120000)
     const [priceSweetbox, setPriceSweetbox] = useState<number>(160000)
@@ -277,6 +280,7 @@ export const SeatSelectionPage = () => {
                 setRowsCount(d.rowsCount || 8)
                 setColsCount(d.colsCount || 14)
                 setVipRowsStr(d.vipRows || "E,F,G")
+                setCustomSeatTypes(d.seatTypes || {})
                 setPriceRegular(d.priceRegular || 90000)
                 setPriceVip(d.priceVip || 120000)
                 setPriceSweetbox(d.priceSweetbox || (d.priceVip || 120000) + 40000)
@@ -326,6 +330,7 @@ export const SeatSelectionPage = () => {
         setPriceBreakdown(null)
         setSoldSeats(new Set())
         setLockedByOthers(new Set())
+        setCustomSeatTypes({})
         setIsLoadingSeats(true)
 
         // Hủy giữ chỗ tạm thời ở suất cũ (nếu có)
@@ -403,13 +408,15 @@ export const SeatSelectionPage = () => {
     const sweetboxRowChar = rowsCount >= 8 ? rows[rows.length - 1] : null
 
     const getSeatType = useCallback(
-        (seatId: string): "regular" | "vip" | "sweetbox" => {
+        (seatId: string): "regular" | "vip" | "sweetbox" | "disabled" => {
+            const custom = customSeatTypes[seatId]
+            if (custom) return custom
             const row = (seatId[0] || "A").toUpperCase()
             if (sweetboxRowChar && row === sweetboxRowChar) return "sweetbox"
             if (vipRowSet.has(row)) return "vip"
             return "regular"
         },
-        [sweetboxRowChar, vipRowSet]
+        [customSeatTypes, sweetboxRowChar, vipRowSet]
     )
 
     const getSeatPrice = useCallback(
@@ -417,13 +424,18 @@ export const SeatSelectionPage = () => {
             const type = getSeatType(seatId)
             if (type === "sweetbox") return priceSweetbox
             if (type === "vip") return priceVip
+            if (type === "disabled") return 0
             return priceRegular
         },
         [getSeatType, priceRegular, priceVip, priceSweetbox]
     )
 
     // Thống kê số ghế của suất chiếu hiện tại
-    const totalRoomSeats = rowsCount * colsCount
+    const disabledSeatsCount = useMemo(
+        () => Object.values(customSeatTypes).filter((t) => t === "disabled").length,
+        [customSeatTypes]
+    )
+    const totalRoomSeats = Math.max(0, rowsCount * colsCount - disabledSeatsCount)
     const occupiedByOthersCount = useMemo(() => {
         const union = new Set<string>([...soldSeats, ...lockedByOthers])
         return union.size
@@ -717,8 +729,6 @@ export const SeatSelectionPage = () => {
                         <div className="overflow-x-auto pb-4">
                             <div className="min-w-[560px] flex flex-col items-center gap-2.5">
                                 {rows.map((row) => {
-                                    const isSweetboxRow = sweetboxRowChar === row
-                                    const isVipRow = !isSweetboxRow && vipRowSet.has(row)
                                     return (
                                         <div key={row} className="flex items-center gap-2">
                                             <span className="w-5 text-center text-xs font-bold text-[#9ba9ba]">
@@ -729,11 +739,27 @@ export const SeatSelectionPage = () => {
                                                 {Array.from({ length: colsCount }, (_, i) => i + 1).map(
                                                     (col) => {
                                                         const seatId = `${row}${col}`
+                                                        const seatType = getSeatType(seatId)
+                                                        const isAisle = col === aisleLeft || col === aisleRight
+
+                                                        if (seatType === "disabled") {
+                                                            return (
+                                                                <div
+                                                                    key={`${activeShowtimeId}-${seatId}`}
+                                                                    className={`size-7 sm:size-8 ${
+                                                                        isAisle ? "mr-4" : ""
+                                                                    }`}
+                                                                    aria-hidden="true"
+                                                                />
+                                                            )
+                                                        }
+
+                                                        const isSweetboxSeat = seatType === "sweetbox"
+                                                        const isVipSeat = seatType === "vip"
                                                         const isSold = soldSeats.has(seatId)
                                                         const isLockedByOther = lockedByOthers.has(seatId)
                                                         const isSelected = selectedSeatIds.includes(seatId)
                                                         const isConflict = conflictSeats.includes(seatId)
-                                                        const isAisle = col === aisleLeft || col === aisleRight
 
                                                         return (
                                                             <button
@@ -749,9 +775,9 @@ export const SeatSelectionPage = () => {
                                                                     )
                                                                 }
                                                                 title={`${seatId} (${
-                                                                    isSweetboxRow
+                                                                    isSweetboxSeat
                                                                         ? `Sweetbox ${formatVND(priceSweetbox)}`
-                                                                        : isVipRow
+                                                                        : isVipSeat
                                                                           ? `VIP ${formatVND(priceVip)}`
                                                                           : `Thường ${formatVND(priceRegular)}`
                                                                 })${
@@ -770,9 +796,9 @@ export const SeatSelectionPage = () => {
                                                                           ? "bg-[#caef6b] text-[#090d14] shadow-[0_0_12px_rgba(202,239,107,0.5)] scale-105 cursor-pointer"
                                                                           : isSold || isLockedByOther
                                                                             ? "bg-[#18202b] text-[#3e5066] cursor-not-allowed border border-[#243041]/40 line-through"
-                                                                            : isSweetboxRow
+                                                                            : isSweetboxSeat
                                                                               ? "border border-[#7c3aed] bg-[#2e1065] text-[#c084fc] hover:border-[#c084fc] cursor-pointer"
-                                                                              : isVipRow
+                                                                              : isVipSeat
                                                                                 ? "border border-[#2a3c25] bg-[#17261a] text-[#caef6b] hover:border-[#caef6b] cursor-pointer"
                                                                                 : "border border-[#243041] bg-[#1a2431] text-[#9ba9ba] hover:border-white hover:text-white cursor-pointer"
                                                                 }`}

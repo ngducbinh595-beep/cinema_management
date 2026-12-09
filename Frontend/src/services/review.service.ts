@@ -31,14 +31,21 @@ export interface ReviewMutationData {
   summary: ReviewSummary;
 }
 
+export interface MyReviewData {
+  review: MovieReview | null;
+  canReview?: boolean;
+  eligibilityReason?: "eligible" | "no_ticket" | "not_watched_yet";
+  eligibilityMessage?: string;
+}
+
 // Service đánh giá phim (chấm sao 1-5 + nhận xét)
 export const reviewService = {
   async getByMovie(movieId: string | number, page = 1, limit = 10): Promise<ApiResponse<ReviewListData>> {
     return apiRequest<ReviewListData>(`/reviews/movie/${movieId}?page=${page}&limit=${limit}`);
   },
 
-  async getMine(movieId: string | number): Promise<ApiResponse<{ review: MovieReview | null }>> {
-    return apiRequest<{ review: MovieReview | null }>(`/reviews/movie/${movieId}/mine`);
+  async getMine(movieId: string | number): Promise<ApiResponse<MyReviewData>> {
+    return apiRequest<MyReviewData>(`/reviews/movie/${movieId}/mine`);
   },
 
   async submit(movieId: string | number, rating: number, comment: string): Promise<ApiResponse<ReviewMutationData>> {
