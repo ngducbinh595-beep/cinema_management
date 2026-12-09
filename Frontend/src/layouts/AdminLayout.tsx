@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Armchair,
   Users,
+  TicketPercent,
   ChevronDown,
   Globe,
   LogOut,
@@ -34,6 +35,7 @@ export const AdminLayout = () => {
     { name: "Quản lý phim", path: "/admin/movies", icon: Film },
     { name: "Suất chiếu", path: "/admin/showtimes", icon: CalendarClock },
     { name: "Phòng & giá vé", path: "/admin/rooms", icon: Armchair },
+    { name: "Mã giảm giá", path: "/admin/vouchers", icon: TicketPercent },
     ...(isSuperAdmin
       ? [{ name: "Tài khoản & vai trò", path: "/admin/users", icon: Users }]
       : []),

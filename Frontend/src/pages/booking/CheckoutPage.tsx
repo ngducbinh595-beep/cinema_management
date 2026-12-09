@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useSearchParams, useNavigate, Link } from "react-router-dom"
 import {
     Check,
@@ -11,6 +11,7 @@ import {
     Sparkles,
     Star,
     MapPin,
+    TicketPercent,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -20,6 +21,7 @@ import { Badge } from "@/components/ui/badge"
 import { TicketQRCode } from "@/components/common/TicketQRCode"
 import { NOW_SHOWING_MOVIES, COMING_SOON_MOVIES } from "@/constants"
 import { paymentService, type CheckoutResult } from "@/services/payment.service"
+import { voucherService, type VoucherItem } from "@/services/voucher.service"
 import { buildTicketQRPayload } from "@/lib/qrcode"
 import { exportTicketToPdf, resolveCinemaLocation } from "@/lib/ticketPdf"
 
@@ -71,6 +73,22 @@ export const CheckoutPage = () => {
     const [promoMessage, setPromoMessage] = useState("")
     const [promoApplied, setPromoApplied] = useState(false)
     const [promoLoading, setPromoLoading] = useState(false)
+    const [availableVouchers, setAvailableVouchers] = useState<VoucherItem[]>([])
+
+    useEffect(() => {
+        let cancelled = false
+        voucherService
+            .getPublic()
+            .then((res) => {
+                if (!cancelled && res.success && Array.isArray(res.data)) {
+                    setAvailableVouchers(res.data)
+                }
+            })
+            .catch(() => {})
+        return () => {
+            cancelled = true
+        }
+    }, [])
 
     // Agree
     const [agreeTerms, setAgreeTerms] = useState(true)
@@ -101,20 +119,21 @@ export const CheckoutPage = () => {
     }).toString()
 
     // ── Áp dụng mã giảm giá (gọi Backend) ──────────────────────
-    const handleApplyPromo = async (e: React.FormEvent) => {
-        e.preventDefault()
-        if (!promoCode.trim()) return
+    const applyVoucherCode = async (rawCode: string) => {
+        const clean = rawCode.trim().toUpperCase()
+        if (!clean) return
 
+        setPromoCode(clean)
         setPromoLoading(true)
         setPromoMessage("")
 
         try {
-            const res = await paymentService.validateVoucher(promoCode.trim(), numTotal)
+            const res = await paymentService.validateVoucher(clean, numTotal)
 
             if (res.success && res.data) {
                 setDiscount(res.data.discountAmount)
                 setPromoApplied(true)
-                setPromoMessage(res.message || `Áp dụng mã ${promoCode} thành công!`)
+                setPromoMessage(res.message || `Áp dụng mã ${clean} thành công!`)
             } else {
                 setDiscount(0)
                 setPromoApplied(false)
@@ -125,6 +144,11 @@ export const CheckoutPage = () => {
         } finally {
             setPromoLoading(false)
         }
+    }
+
+    const handleApplyPromo = async (e: React.FormEvent) => {
+        e.preventDefault()
+        await applyVoucherCode(promoCode)
     }
 
     // Simulation state
@@ -447,6 +471,56 @@ export const CheckoutPage = () => {
                                 {promoApplied ? "✓ " : "✗ "}
                                 {promoMessage}
                             </p>
+                        )}
+
+                        {availableVouchers.length > 0 && (
+                            <div className="mt-4 border-t border-[#1f2c3d] pt-3">
+                                <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-[#9ba9ba]">
+                                    <TicketPercent className="size-3.5 text-[#caef6b]" />
+                                    Ưu đãi đang có sẵn (chạm để áp dụng):
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                    {availableVouchers.map((v) => {
+                                        const isSelected =
+                                            promoApplied && promoCode.trim().toUpperCase() === v.code
+                                        const eligible = numTotal >= v.min_order_value
+                                        return (
+                                            <button
+                                                key={v.id}
+                                                type="button"
+                                                disabled={promoLoading}
+                                                onClick={() => void applyVoucherCode(v.code)}
+                                                title={
+                                                    v.min_order_value > 0
+                                                        ? `Đơn tối thiểu ${formatPrice(v.min_order_value)}`
+                                                        : "Áp dụng cho mọi đơn"
+                                                }
+                                                className={`rounded-xl border px-2.5 py-1.5 text-left text-[11px] transition-all cursor-pointer ${
+                                                    isSelected
+                                                        ? "border-[#caef6b] bg-[#162518] text-[#caef6b]"
+                                                        : eligible
+                                                          ? "border-[#243041] bg-[#0c121a] text-white hover:border-[#caef6b]/70"
+                                                          : "border-[#1f2c3d] bg-[#0c121a]/60 text-[#9ba9ba] opacity-75 hover:border-[#384c66]"
+                                                }`}
+                                            >
+                                                <span className="font-mono font-bold text-[#caef6b]">
+                                                    {v.code}
+                                                </span>
+                                                <span className="ml-1.5 text-[10px] text-[#cbd5e1]">
+                                                    {v.discount_type === "percent"
+                                                        ? `-${v.discount_value}%`
+                                                        : `-${Math.round(v.discount_value / 1000)}k`}
+                                                </span>
+                                                {v.min_order_value > 0 && (
+                                                    <span className="ml-1 text-[9px] text-[#9ba9ba]">
+                                                        (từ {Math.round(v.min_order_value / 1000)}k)
+                                                    </span>
+                                                )}
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+                            </div>
                         )}
                     </div>
 
