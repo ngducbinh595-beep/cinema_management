@@ -34,6 +34,102 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
       return
     }
 
+    const rCount = Math.min(Math.max(Number(rows) || 8, 1), 20)
+    const cCount = Math.min(Math.max(Number(cols) || 14, 1), 20)
+    const lastRowChar = String.fromCharCode(65 + rCount - 1)
+    const parseRowInput = (raw: string) => {
+      const cleaned = raw.trim().toUpperCase()
+      if (!cleaned) return { rows: [] as string[], hasInvalidChar: false }
+      const hasInvalidChar = /[^A-Z,;\s]/.test(cleaned)
+      const parsed = Array.from(new Set(cleaned.match(/[A-Z]/g) || []))
+      return { rows: parsed, hasInvalidChar }
+    }
+    const parsedVip = parseRowInput(vipRows)
+    const parsedSb = parseRowInput(sweetboxRows)
+    if (parsedVip.hasInvalidChar || parsedSb.hasInvalidChar) {
+      setError("Ký hiệu hàng ghế chỉ được nhập chữ cái (VD: F,G hoặc FG).")
+      return
+    }
+    const vipList = parsedVip.rows
+    const sbList = parsedSb.rows
+    const isValidRowToken = (t: string) => {
+      const idx = t.charCodeAt(0) - 65
+      return idx >= 0 && idx < rCount
+    }
+
+    const invalidVip = vipList.filter((t) => !isValidRowToken(t))
+    if (invalidVip.length > 0) {
+      setError(`Hàng ghế VIP [${invalidVip.join(", ")}] vượt quá số hàng của phòng (A–${lastRowChar}).`)
+      return
+    }
+    const invalidSb = sbList.filter((t) => !isValidRowToken(t))
+    if (invalidSb.length > 0) {
+      setError(`Hàng ghế Sweetbox [${invalidSb.join(", ")}] vượt quá số hàng của phòng (A–${lastRowChar}).`)
+      return
+    }
+    const overlapRows = vipList.filter((t) => sbList.includes(t))
+    if (overlapRows.length > 0) {
+      setError(`Hàng [${overlapRows.join(", ")}] không thể vừa là VIP vừa là Sweetbox.`)
+      return
+    }
+
+    const maxSbCapacity = sbList.length * cCount
+    const requestedSb = Number(sweetboxCount)
+    if (sbList.length > 0 && (!Number.isInteger(requestedSb) || requestedSb < 0)) {
+      setError("Số ghế Sweetbox không hợp lệ.")
+      return
+    }
+    if (sbList.length > 0 && requestedSb > maxSbCapacity) {
+      setError(
+        `Số ghế Sweetbox (${requestedSb}) vượt quá sức chứa của ${sbList.length} hàng Sweetbox (tối đa ${maxSbCapacity} ghế).`
+      )
+      return
+    }
+    const targetSbCount = sbList.length > 0 ? (requestedSb > 0 ? requestedSb : maxSbCapacity) : 0
+    const sbColsByRow = new Map<string, Set<number>>()
+    if (sbList.length > 0) {
+      const base = Math.floor(targetSbCount / sbList.length)
+      const rem = targetSbCount % sbList.length
+      sbList.forEach((row, idx) => {
+        const countForRow = Math.min(cCount, base + (idx < rem ? 1 : 0))
+        const colSet = new Set<number>()
+        if (countForRow > 0) {
+          const startCol = Math.floor((cCount - countForRow) / 2) + 1
+          for (let c = startCol; c < startCol + countForRow; c++) colSet.add(c)
+        }
+        sbColsByRow.set(row, colSet)
+      })
+    }
+
+    const vipSet = new Set(vipList)
+    const sbSet = new Set(sbList)
+    const seatsPayload: Array<{
+      rowLabel: string
+      colNumber: number
+      seatType: "regular" | "vip" | "sweetbox" | "disabled"
+    }> = []
+    let calcRegular = 0
+    let calcVip = 0
+    let calcSweetbox = 0
+
+    for (let r = 0; r < rCount; r++) {
+      const rowLabel = String.fromCharCode(65 + r)
+      for (let c = 1; c <= cCount; c++) {
+        let seatType: "regular" | "vip" | "sweetbox" | "disabled"
+        if (sbSet.has(rowLabel)) {
+          seatType = sbColsByRow.get(rowLabel)?.has(c) ? "sweetbox" : "disabled"
+        } else if (vipSet.has(rowLabel)) {
+          seatType = "vip"
+        } else {
+          seatType = "regular"
+        }
+        if (seatType === "regular") calcRegular++
+        else if (seatType === "vip") calcVip++
+        else if (seatType === "sweetbox") calcSweetbox++
+        seatsPayload.push({ rowLabel, colNumber: c, seatType })
+      }
+    }
+
     setIsSaving(true)
     setError(null)
 
@@ -42,42 +138,17 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
       name: name.trim(),
       format: format.trim() || "2D",
       audio: audio.trim() || "Dolby Atmos",
-      rowsCount: Number(rows) || 8,
-      colsCount: Number(cols) || 14,
-      totalSeats: Number(totalSeats) || Number(rows) * Number(cols) || 112,
-      regularCount: Number(regularCount) || 0,
-      vipCount: Number(vipCount) || 0,
-      sweetboxCount: Number(sweetboxCount) || 0,
-      vipRows: vipRows.trim(),
+      rowsCount: rCount,
+      colsCount: cCount,
+      totalSeats: calcRegular + calcVip + calcSweetbox,
+      regularCount: calcRegular,
+      vipCount: calcVip,
+      sweetboxCount: calcSweetbox,
+      vipRows: vipList.join(","),
+      sweetboxRows: sbList.join(","),
     })
 
     if (res.success && res.room) {
-      const rCount = Math.min(Math.max(Number(rows) || 8, 1), 20)
-      const cCount = Math.min(Math.max(Number(cols) || 14, 1), 20)
-      const vipSet = new Set(
-        vipRows
-          .split(",")
-          .map((r) => r.trim().toUpperCase())
-          .filter(Boolean)
-      )
-      const sbSet = new Set(
-        sweetboxRows
-          .split(",")
-          .map((r) => r.trim().toUpperCase())
-          .filter(Boolean)
-      )
-      const seatsPayload = []
-      for (let r = 0; r < rCount; r++) {
-        const rowLabel = String.fromCharCode(65 + r)
-        const seatType = sbSet.has(rowLabel)
-          ? ("sweetbox" as const)
-          : vipSet.has(rowLabel)
-            ? ("vip" as const)
-            : ("regular" as const)
-        for (let c = 1; c <= cCount; c++) {
-          seatsPayload.push({ rowLabel, colNumber: c, seatType })
-        }
-      }
       await roomService.updateRoomSeats(res.room.id, seatsPayload)
       setIsSaving(false)
       onCreated(res.room)

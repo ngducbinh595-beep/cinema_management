@@ -116,8 +116,116 @@ export async function initRoomSeatCustomization(): Promise<void> {
         "ALTER TABLE seats MODIFY COLUMN seat_type ENUM('regular','vip','sweetbox','disabled') NOT NULL DEFAULT 'regular'"
       );
     }
+
+    await normalizeAllRoomsSeatStructure();
   } catch (error) {
     console.error("Lỗi khởi tạo cấu hình ghế tùy chỉnh:", error);
+  }
+}
+
+/** Chuẩn hóa cấu trúc hàng VIP/Sweetbox và tổng số ghế cho toàn bộ phòng chiếu */
+export async function normalizeAllRoomsSeatStructure(): Promise<void> {
+  const [rooms] = await pool.query<RowDataPacket[]>(
+    "SELECT id, rows_count, cols_count, vip_rows, sweetbox_rows, total_seats, regular_count, vip_count, sweetbox_count FROM rooms"
+  );
+
+  for (const room of rooms) {
+    const roomId = Number(room.id);
+    const rowsCount = Math.max(1, Number(room.rows_count) || 8);
+    const colsCount = Math.max(1, Number(room.cols_count) || 14);
+    const validRowLabels = Array.from({ length: rowsCount }, (_, i) => String.fromCharCode(65 + i));
+    const validRowSet = new Set(validRowLabels);
+    const lastRowChar = validRowLabels[validRowLabels.length - 1];
+
+    const [seatRows] = await pool.query<RowDataPacket[]>(
+      "SELECT row_label, col_number, seat_type FROM seats WHERE room_id = ?",
+      [roomId]
+    );
+    const dbSeatMap = new Map<string, SeatType>();
+    for (const sr of seatRows) {
+      dbSeatMap.set(
+        `${String(sr.row_label).trim().toUpperCase()}${Number(sr.col_number)}`,
+        String(sr.seat_type) as SeatType
+      );
+    }
+
+    const rawSbRows = String(room.sweetbox_rows || "")
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => validRowSet.has(s));
+
+    const isFullyCustomized = dbSeatMap.size >= rowsCount * colsCount;
+    const sbRowSet = new Set<string>(rawSbRows);
+    if (!isFullyCustomized && sbRowSet.size === 0 && rowsCount >= 8) {
+      sbRowSet.add(lastRowChar);
+    }
+
+    const rawVipRows = String(room.vip_rows || "")
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => validRowSet.has(s) && !sbRowSet.has(s));
+    const vipRowSet = new Set<string>(rawVipRows);
+
+    let regular = 0;
+    let vip = 0;
+    let sweetbox = 0;
+    const derivedVipRows = new Set<string>();
+    const derivedSbRows = new Set<string>();
+
+    for (const rowLabel of validRowLabels) {
+      let rowVip = 0;
+      let rowSb = 0;
+      for (let c = 1; c <= colsCount; c++) {
+        const key = `${rowLabel}${c}`;
+        let t: SeatType;
+        if (isFullyCustomized && dbSeatMap.has(key)) {
+          t = dbSeatMap.get(key)!;
+        } else if (sbRowSet.has(rowLabel)) {
+          t = "sweetbox";
+        } else if (vipRowSet.has(rowLabel)) {
+          t = "vip";
+        } else if (dbSeatMap.has(key)) {
+          t = dbSeatMap.get(key)!;
+        } else {
+          t = "regular";
+        }
+
+        if (t === "regular") regular++;
+        else if (t === "vip") {
+          vip++;
+          rowVip++;
+        } else if (t === "sweetbox") {
+          sweetbox++;
+          rowSb++;
+        }
+      }
+      if (rowSb > 0) {
+        derivedSbRows.add(rowLabel);
+      } else if (rowVip > 0 && rowVip >= Math.ceil(colsCount / 2)) {
+        derivedVipRows.add(rowLabel);
+      }
+    }
+
+    const total = regular + vip + sweetbox;
+    const nextVipRows = Array.from(derivedVipRows).join(",");
+    const nextSbRows = Array.from(derivedSbRows).join(",") || null;
+
+    const changed =
+      Number(room.total_seats) !== total ||
+      Number(room.regular_count) !== regular ||
+      Number(room.vip_count) !== vip ||
+      Number(room.sweetbox_count) !== sweetbox ||
+      String(room.vip_rows || "") !== nextVipRows ||
+      (room.sweetbox_rows || null) !== nextSbRows;
+
+    if (changed) {
+      await pool.query(
+        `UPDATE rooms
+         SET total_seats = ?, regular_count = ?, vip_count = ?, sweetbox_count = ?, vip_rows = ?, sweetbox_rows = ?
+         WHERE id = ?`,
+        [total, regular, vip, sweetbox, nextVipRows, nextSbRows, roomId]
+      );
+    }
   }
 }
 
@@ -309,10 +417,20 @@ export async function isRoomNameTaken(
 function defaultSeatTypeForCoord(
   rowLabel: string,
   rowsCount: number,
-  vipRowsStr: string | null | undefined
+  vipRowsStr: string | null | undefined,
+  sweetboxRowsStr?: string | null
 ): SeatType {
+  const sbSet = new Set(
+    (sweetboxRowsStr || "")
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean)
+  );
+  if (sbSet.has(rowLabel)) {
+    return "sweetbox";
+  }
   const lastRowChar = String.fromCharCode(65 + Math.max(0, rowsCount - 1));
-  if (rowsCount >= 8 && rowLabel === lastRowChar) {
+  if (sbSet.size === 0 && rowsCount >= 8 && rowLabel === lastRowChar) {
     return "sweetbox";
   }
   const vipSet = new Set(
@@ -368,7 +486,7 @@ export async function getRoomSeats(roomId: number): Promise<{
           room_id: roomId,
           row_label: rowLabel,
           col_number: c,
-          seat_type: defaultSeatTypeForCoord(rowLabel, rowsCount, room.vip_rows),
+          seat_type: defaultSeatTypeForCoord(rowLabel, rowsCount, room.vip_rows, room.sweetbox_rows),
         });
       }
     }
@@ -449,7 +567,7 @@ export async function saveRoomSeats(
         const t =
           inputMap.get(key) ||
           dbMap.get(key) ||
-          defaultSeatTypeForCoord(rowLabel, room.rows_count, room.vip_rows);
+          defaultSeatTypeForCoord(rowLabel, room.rows_count, room.vip_rows, room.sweetbox_rows);
         if (t === "regular") regular++;
         else if (t === "vip") {
           vip++;
@@ -459,11 +577,10 @@ export async function saveRoomSeats(
           rowSweetboxCount++;
         } else if (t === "disabled") disabled++;
       }
-      if (rowVipCount > 0 && rowVipCount >= Math.ceil(room.cols_count / 2)) {
-        vipRowSet.add(rowLabel);
-      }
       if (rowSweetboxCount > 0) {
         sweetboxRowSet.add(rowLabel);
+      } else if (rowVipCount > 0 && rowVipCount >= Math.ceil(room.cols_count / 2)) {
+        vipRowSet.add(rowLabel);
       }
     }
 

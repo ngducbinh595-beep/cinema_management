@@ -21,6 +21,34 @@ import { Badge } from "@/components/ui/badge"
 import { AddRoomModal } from "@/components/admin/AddRoomModal"
 import { roomService, type AdminRoom, type SeatType } from "@/services/room.service"
 
+/** Chia đều và căn giữa `targetCount` ghế Sweetbox trên danh sách hàng `sbRows` */
+function distributeSweetboxSeats(
+    sbRows: string[],
+    cols: number,
+    targetCount: number
+): Map<string, Set<number>> {
+    const result = new Map<string, Set<number>>()
+    if (sbRows.length === 0 || cols <= 0) return result
+
+    const clamped = Math.max(0, Math.min(targetCount, sbRows.length * cols))
+    const base = Math.floor(clamped / sbRows.length)
+    const rem = clamped % sbRows.length
+
+    sbRows.forEach((row, idx) => {
+        const countForRow = Math.min(cols, base + (idx < rem ? 1 : 0))
+        const colSet = new Set<number>()
+        if (countForRow > 0) {
+            const startCol = Math.floor((cols - countForRow) / 2) + 1
+            for (let c = startCol; c < startCol + countForRow; c++) {
+                colSet.add(c)
+            }
+        }
+        result.set(row, colSet)
+    })
+
+    return result
+}
+
 const PRICING_TIERS = [
     {
         id: "p1",
@@ -108,6 +136,7 @@ export const AdminRoomsPage = () => {
         setFormFormat(room.format)
         setFormAudio(room.audio)
         setFormVipRows(room.vip_rows || "")
+        setFormSweetboxRows(room.sweetbox_rows || "")
         setFormTotalSeats(String(room.total_seats))
         setFormRegularCount(String(room.regular_count))
         setFormVipCount(String(room.vip_count))
@@ -150,29 +179,71 @@ export const AdminRoomsPage = () => {
             return
         }
 
+        const parsedRows = Math.min(Math.max(Number(formRows) || 8, 1), 20)
+        const parsedCols = Math.min(Math.max(Number(formCols) || 14, 1), 20)
+        const lastRowChar = String.fromCharCode(65 + parsedRows - 1)
+        const parseRowInput = (raw: string) => {
+            const cleaned = raw.trim().toUpperCase()
+            if (!cleaned) return { rows: [] as string[], hasInvalidChar: false }
+            const hasInvalidChar = /[^A-Z,;\s]/.test(cleaned)
+            const rows = Array.from(new Set(cleaned.match(/[A-Z]/g) || []))
+            return { rows, hasInvalidChar }
+        }
+        const parsedVip = parseRowInput(formVipRows)
+        const parsedSb = parseRowInput(formSweetboxRows)
+        if (parsedVip.hasInvalidChar || parsedSb.hasInvalidChar) {
+            setError("Ký hiệu hàng ghế chỉ được nhập chữ cái (VD: F,G hoặc FG).")
+            return
+        }
+        const vipList = parsedVip.rows
+        const sbList = parsedSb.rows
+        const isValidRowToken = (t: string) => {
+            const idx = t.charCodeAt(0) - 65
+            return idx >= 0 && idx < parsedRows
+        }
+
+        const invalidVip = vipList.filter((t) => !isValidRowToken(t))
+        if (invalidVip.length > 0) {
+            setError(`Hàng ghế VIP [${invalidVip.join(", ")}] vượt quá số hàng của phòng (A–${lastRowChar}).`)
+            return
+        }
+        const invalidSb = sbList.filter((t) => !isValidRowToken(t))
+        if (invalidSb.length > 0) {
+            setError(`Hàng ghế Sweetbox [${invalidSb.join(", ")}] vượt quá số hàng của phòng (A–${lastRowChar}).`)
+            return
+        }
+        const overlapRows = vipList.filter((t) => sbList.includes(t))
+        if (overlapRows.length > 0) {
+            setError(`Hàng [${overlapRows.join(", ")}] không thể vừa là ghế VIP vừa là Sweetbox.`)
+            return
+        }
+
+        const maxSbCapacity = sbList.length * parsedCols
+        const requestedSb = Number(formSweetboxCount)
+        if (sbList.length > 0 && (!Number.isInteger(requestedSb) || requestedSb < 0)) {
+            setError("Số ghế Sweetbox không hợp lệ.")
+            return
+        }
+        if (sbList.length > 0 && requestedSb > maxSbCapacity) {
+            setError(
+                `Số ghế Sweetbox (${requestedSb}) vượt quá sức chứa của ${sbList.length} hàng Sweetbox (tối đa ${maxSbCapacity} ghế).`
+            )
+            return
+        }
+        const targetSbCount = sbList.length > 0 ? (requestedSb > 0 ? requestedSb : maxSbCapacity) : 0
+        const sbColsByRow = distributeSweetboxSeats(sbList, parsedCols, targetSbCount)
+
         setIsSaving(true)
         setError(null)
         setNotice(null)
 
-        const parsedRows = Math.min(Math.max(Number(formRows) || 8, 1), 20)
-        const parsedCols = Math.min(Math.max(Number(formCols) || 14, 1), 20)
         const nextRowLabels = Array.from({ length: parsedRows }, (_, index) =>
             String.fromCharCode(65 + index)
         )
-        const nextVipSet = new Set(
-            formVipRows
-                .split(",")
-                .map((r) => r.trim().toUpperCase())
-                .filter(Boolean)
-        )
-        const nextSweetboxSet = new Set(
-            formSweetboxRows
-                .split(",")
-                .map((r) => r.trim().toUpperCase())
-                .filter(Boolean)
-        )
+        const nextVipSet = new Set(vipList)
+        const nextSweetboxSet = new Set(sbList)
 
-        // Đồng bộ sơ đồ ghế theo hàng VIP / Sweetbox trong form (giữ ghế disabled nếu có)
+        // Đồng bộ sơ đồ ghế theo hàng VIP / Sweetbox (Sweetbox căn giữa theo số lượng tùy chỉnh)
         const seatsPayload: Array<{ rowLabel: string; colNumber: number; seatType: SeatType }> = []
         let calcRegular = 0
         let calcVip = 0
@@ -182,10 +253,10 @@ export const AdminRoomsPage = () => {
             for (let c = 1; c <= parsedCols; c++) {
                 const key = `${r}${c}`
                 let st: SeatType
-                if (seatMap[key] === "disabled") {
+                if (nextSweetboxSet.has(r)) {
+                    st = sbColsByRow.get(r)?.has(c) ? "sweetbox" : "disabled"
+                } else if (seatMap[key] === "disabled") {
                     st = "disabled"
-                } else if (nextSweetboxSet.has(r)) {
-                    st = "sweetbox"
                 } else if (nextVipSet.has(r)) {
                     st = "vip"
                 } else {
@@ -205,8 +276,8 @@ export const AdminRoomsPage = () => {
             colsCount: parsedCols,
             format: formFormat.trim() || "2D",
             audio: formAudio.trim() || "Dolby Atmos",
-            vipRows: formVipRows.trim(),
-            sweetboxRows: formSweetboxRows.trim(),
+            vipRows: vipList.join(","),
+            sweetboxRows: sbList.join(","),
             totalSeats: calcRegular + calcVip + calcSweetbox,
             regularCount: calcRegular,
             vipCount: calcVip,
@@ -249,10 +320,8 @@ export const AdminRoomsPage = () => {
 
     const rowsCount = Math.min(Number(formRows) || 8, 20)
     const colsCount = Math.min(Number(formCols) || 14, 20)
-    const vipRowLetters = formVipRows
-        .split(",")
-        .map((row) => row.trim().toUpperCase())
-        .filter(Boolean)
+    const vipRowLetters = Array.from(new Set(formVipRows.toUpperCase().match(/[A-Z]/g) || []))
+    const sweetboxRowLetters = Array.from(new Set(formSweetboxRows.toUpperCase().match(/[A-Z]/g) || []))
     const rowLabels = Array.from({ length: rowsCount }, (_, index) =>
         String.fromCharCode(65 + index)
     )
@@ -260,10 +329,48 @@ export const AdminRoomsPage = () => {
     const getEffectiveSeatType = (rowLabel: string, col: number): SeatType => {
         const key = `${rowLabel}${col}`
         if (seatMap[key]) return seatMap[key]
+        if (sweetboxRowLetters.includes(rowLabel)) return "sweetbox"
         const lastRow = rowLabels[rowLabels.length - 1]
-        if (rowsCount >= 8 && rowLabel === lastRow) return "sweetbox"
+        if (sweetboxRowLetters.length === 0 && rowsCount >= 8 && rowLabel === lastRow) return "sweetbox"
         if (vipRowLetters.includes(rowLabel)) return "vip"
         return "regular"
+    }
+
+    const syncFormFromSeats = (nextMap: Record<string, SeatType>, rCount: number, cCount: number) => {
+        let reg = 0
+        let vip = 0
+        let sb = 0
+        const derivedVipRows: string[] = []
+        const derivedSbRows: string[] = []
+
+        for (let r = 0; r < rCount; r++) {
+            const rowLabel = String.fromCharCode(65 + r)
+            let rowVip = 0
+            let rowSb = 0
+            for (let c = 1; c <= cCount; c++) {
+                const t = nextMap[`${rowLabel}${c}`] || getEffectiveSeatType(rowLabel, c)
+                if (t === "regular") reg++
+                else if (t === "vip") {
+                    vip++
+                    rowVip++
+                } else if (t === "sweetbox") {
+                    sb++
+                    rowSb++
+                }
+            }
+            if (rowSb > 0) {
+                derivedSbRows.push(rowLabel)
+            } else if (rowVip > 0 && rowVip >= Math.ceil(cCount / 2)) {
+                derivedVipRows.push(rowLabel)
+            }
+        }
+
+        setFormTotalSeats(String(reg + vip + sb))
+        setFormRegularCount(String(reg))
+        setFormVipCount(String(vip))
+        setFormSweetboxCount(String(sb))
+        setFormVipRows(derivedVipRows.join(","))
+        setFormSweetboxRows(derivedSbRows.join(","))
     }
 
     const seatStats = rowLabels.reduce(
@@ -277,24 +384,32 @@ export const AdminRoomsPage = () => {
         { regular: 0, vip: 0, sweetbox: 0, disabled: 0 }
     )
 
+    const buildFullSeatMap = (): Record<string, SeatType> => {
+        const full: Record<string, SeatType> = {}
+        for (const row of rowLabels) {
+            for (let col = 1; col <= colsCount; col++) {
+                full[`${row}${col}`] = getEffectiveSeatType(row, col)
+            }
+        }
+        return full
+    }
+
     const handlePaintSeat = (rowLabel: string, col: number) => {
-        const key = `${rowLabel}${col}`
-        setSeatMap((prev) => ({
-            ...prev,
-            [key]: activeBrush,
-        }))
+        const nextMap = buildFullSeatMap()
+        nextMap[`${rowLabel}${col}`] = activeBrush
+        setSeatMap(nextMap)
+        syncFormFromSeats(nextMap, rowsCount, colsCount)
         setHasSeatChanges(true)
         setNotice(null)
     }
 
     const handlePaintRow = (rowLabel: string) => {
-        setSeatMap((prev) => {
-            const next = { ...prev }
-            for (let col = 1; col <= colsCount; col++) {
-                next[`${rowLabel}${col}`] = activeBrush
-            }
-            return next
-        })
+        const nextMap = buildFullSeatMap()
+        for (let col = 1; col <= colsCount; col++) {
+            nextMap[`${rowLabel}${col}`] = activeBrush
+        }
+        setSeatMap(nextMap)
+        syncFormFromSeats(nextMap, rowsCount, colsCount)
         setHasSeatChanges(true)
         setNotice(null)
     }
@@ -303,17 +418,20 @@ export const AdminRoomsPage = () => {
         const next: Record<string, SeatType> = {}
         const lastRow = rowLabels[rowLabels.length - 1]
         for (const row of rowLabels) {
-            const defaultType: SeatType =
-                rowsCount >= 8 && row === lastRow
-                    ? "sweetbox"
-                    : vipRowLetters.includes(row)
-                        ? "vip"
-                        : "regular"
+            const isDefaultSb =
+                sweetboxRowLetters.includes(row) ||
+                (sweetboxRowLetters.length === 0 && rowsCount >= 8 && row === lastRow)
+            const defaultType: SeatType = isDefaultSb
+                ? "sweetbox"
+                : vipRowLetters.includes(row)
+                    ? "vip"
+                    : "regular"
             for (let col = 1; col <= colsCount; col++) {
                 next[`${row}${col}`] = defaultType
             }
         }
         setSeatMap(next)
+        syncFormFromSeats(next, rowsCount, colsCount)
         setHasSeatChanges(true)
         setNotice(null)
     }
@@ -714,8 +832,51 @@ export const AdminRoomsPage = () => {
                                         id="r-sweetbox-count"
                                         type="number"
                                         min={0}
+                                        max={sweetboxRowLetters.length > 0 ? sweetboxRowLetters.length * colsCount : undefined}
                                         value={formSweetboxCount}
-                                        onChange={(e) => setFormSweetboxCount(e.target.value)}
+                                        onChange={(e) => {
+                                            const val = e.target.value
+                                            setFormSweetboxCount(val)
+                                            const num = Number(val)
+                                            if (
+                                                sweetboxRowLetters.length > 0 &&
+                                                Number.isInteger(num) &&
+                                                num >= 1 &&
+                                                num <= sweetboxRowLetters.length * colsCount
+                                            ) {
+                                                const dist = distributeSweetboxSeats(
+                                                    sweetboxRowLetters,
+                                                    colsCount,
+                                                    num
+                                                )
+                                                const nextMap = buildFullSeatMap()
+                                                for (const sbRow of sweetboxRowLetters) {
+                                                    const activeCols = dist.get(sbRow)
+                                                    for (let c = 1; c <= colsCount; c++) {
+                                                        nextMap[`${sbRow}${c}`] = activeCols?.has(c)
+                                                            ? "sweetbox"
+                                                            : "disabled"
+                                                    }
+                                                }
+                                                setSeatMap(nextMap)
+                                                let reg = 0
+                                                let vip = 0
+                                                let sb = 0
+                                                for (const r of rowLabels) {
+                                                    for (let c = 1; c <= colsCount; c++) {
+                                                        const t = nextMap[`${r}${c}`]
+                                                        if (t === "regular") reg++
+                                                        else if (t === "vip") vip++
+                                                        else if (t === "sweetbox") sb++
+                                                    }
+                                                }
+                                                setFormTotalSeats(String(reg + vip + sb))
+                                                setFormRegularCount(String(reg))
+                                                setFormVipCount(String(vip))
+                                                setHasSeatChanges(true)
+                                                setNotice(null)
+                                            }
+                                        }}
                                     />
                                 </div>
                             </div>
