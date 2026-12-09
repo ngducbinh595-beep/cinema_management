@@ -146,26 +146,31 @@ export async function validateVoucher(
 
   const v = rows[0];
 
-  if (v.usage_count >= v.usage_limit) {
+  const minOrderValue = Number(v.min_order_value) || 0;
+  const discountValue = Number(v.discount_value) || 0;
+  const maxDiscount = Number(v.max_discount) || 0;
+
+  if (Number(v.usage_count) >= Number(v.usage_limit)) {
     return { valid: false, message: "Mã giảm giá đã hết lượt sử dụng!" };
   }
 
-  if (orderTotal < v.min_order_value) {
+  if (orderTotal < minOrderValue) {
     return {
       valid: false,
-      message: `Đơn hàng tối thiểu ${new Intl.NumberFormat("vi-VN").format(v.min_order_value)}đ để áp dụng mã này!`,
+      message: `Đơn hàng tối thiểu ${new Intl.NumberFormat("vi-VN").format(minOrderValue)}đ để áp dụng mã này!`,
     };
   }
 
   let discountAmount = 0;
   if (v.discount_type === "fixed") {
-    discountAmount = v.discount_value;
+    discountAmount = discountValue;
   } else {
-    discountAmount = Math.floor((orderTotal * v.discount_value) / 100);
-    if (discountAmount > v.max_discount) {
-      discountAmount = v.max_discount;
+    discountAmount = Math.floor((orderTotal * discountValue) / 100);
+    if (maxDiscount > 0 && discountAmount > maxDiscount) {
+      discountAmount = maxDiscount;
     }
   }
+  discountAmount = Math.max(0, Math.min(discountAmount, orderTotal));
 
   const voucher: VoucherInfo = {
     code: v.code,
@@ -403,7 +408,7 @@ export async function createBooking(params: CreateBookingParams): Promise<Bookin
   // 6. Tăng usage_count của voucher (nếu có promo code)
   if (promoCode) {
     await pool.query(
-      "UPDATE vouchers SET usage_count = usage_count + 1 WHERE code = ?",
+      "UPDATE vouchers SET usage_count = usage_count + 1 WHERE code = ? AND usage_count < usage_limit",
       [promoCode.trim().toUpperCase()]
     );
   }

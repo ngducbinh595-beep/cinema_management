@@ -23,6 +23,7 @@ import { AdminOverviewPage } from "@/pages/admin/AdminOverviewPage"
 import { AdminMoviesPage } from "@/pages/admin/AdminMoviesPage"
 import { AdminShowtimesPage } from "@/pages/admin/AdminShowtimesPage"
 import { AdminRoomsPage } from "@/pages/admin/AdminRoomsPage"
+import { AdminVouchersPage } from "@/pages/admin/AdminVouchersPage"
 import { AdminUsersPage } from "@/pages/admin/AdminUsersPage"
 import { ProtectedRoute } from "@/components/common/ProtectedRoute"
 
@@ -98,6 +99,7 @@ export const router = createBrowserRouter([
       { path: "movies", element: <AdminMoviesPage /> },
       { path: "showtimes", element: <AdminShowtimesPage /> },
       { path: "rooms", element: <AdminRoomsPage /> },
+      { path: "vouchers", element: <AdminVouchersPage /> },
       {
         path: "users",
         element: (
