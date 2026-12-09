@@ -37,19 +37,22 @@ export const AddRoomModal = ({ onClose, onCreated }: AddRoomModalProps) => {
     const rCount = Math.min(Math.max(Number(rows) || 8, 1), 20)
     const cCount = Math.min(Math.max(Number(cols) || 14, 1), 20)
     const lastRowChar = String.fromCharCode(65 + rCount - 1)
-    const parseRowTokens = (raw: string) =>
-      Array.from(
-        new Set(
-          raw
-            .split(",")
-            .map((r) => r.trim().toUpperCase())
-            .filter(Boolean)
-        )
-      )
-    const vipList = parseRowTokens(vipRows)
-    const sbList = parseRowTokens(sweetboxRows)
+    const parseRowInput = (raw: string) => {
+      const cleaned = raw.trim().toUpperCase()
+      if (!cleaned) return { rows: [] as string[], hasInvalidChar: false }
+      const hasInvalidChar = /[^A-Z,;\s]/.test(cleaned)
+      const parsed = Array.from(new Set(cleaned.match(/[A-Z]/g) || []))
+      return { rows: parsed, hasInvalidChar }
+    }
+    const parsedVip = parseRowInput(vipRows)
+    const parsedSb = parseRowInput(sweetboxRows)
+    if (parsedVip.hasInvalidChar || parsedSb.hasInvalidChar) {
+      setError("Ký hiệu hàng ghế chỉ được nhập chữ cái (VD: F,G hoặc FG).")
+      return
+    }
+    const vipList = parsedVip.rows
+    const sbList = parsedSb.rows
     const isValidRowToken = (t: string) => {
-      if (!/^[A-Z]$/.test(t)) return false
       const idx = t.charCodeAt(0) - 65
       return idx >= 0 && idx < rCount
     }

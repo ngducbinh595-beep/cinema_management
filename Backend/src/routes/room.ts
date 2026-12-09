@@ -96,17 +96,20 @@ function normalizeRoomInput(body: Record<string, unknown>): {
   return { data };
 }
 
-function parseRowList(raw?: string | null): string[] {
+function parseRowList(raw?: string | null): { rows: string[]; hasInvalidChar: boolean } {
+  const cleaned = String(raw || "").trim().toUpperCase();
+  if (!cleaned) return { rows: [], hasInvalidChar: false };
+  const hasInvalidChar = /[^A-Z,;\s]/.test(cleaned);
+  const matches = cleaned.match(/[A-Z]/g) || [];
   const seen = new Set<string>();
-  const result: string[] = [];
-  for (const part of String(raw || "").split(",")) {
-    const token = part.trim().toUpperCase();
-    if (token && !seen.has(token)) {
-      seen.add(token);
-      result.push(token);
+  const rows: string[] = [];
+  for (const ch of matches) {
+    if (!seen.has(ch)) {
+      seen.add(ch);
+      rows.push(ch);
     }
   }
-  return result;
+  return { rows, hasInvalidChar };
 }
 
 /** Kiểm tra danh sách hàng VIP và Sweetbox: không vượt quá số hàng (A..lastRow) và không trùng nhau */
@@ -117,11 +120,21 @@ function validateRowLists(
 ): { vipRows: string; sweetboxRows: string; error?: string } {
   const maxRows = Math.min(Math.max(rowsCount, 1), 26);
   const lastRow = String.fromCharCode(65 + maxRows - 1);
-  const vipList = parseRowList(vipRowsStr);
-  const sbList = parseRowList(sweetboxRowsStr);
+  const parsedVip = parseRowList(vipRowsStr);
+  const parsedSb = parseRowList(sweetboxRowsStr);
+
+  if (parsedVip.hasInvalidChar || parsedSb.hasInvalidChar) {
+    return {
+      vipRows: parsedVip.rows.join(","),
+      sweetboxRows: parsedSb.rows.join(","),
+      error: "Ký hiệu hàng ghế chỉ được nhập chữ cái (VD: F,G hoặc FG)!",
+    };
+  }
+
+  const vipList = parsedVip.rows;
+  const sbList = parsedSb.rows;
 
   const isValidRow = (token: string) => {
-    if (!/^[A-Z]$/.test(token)) return false;
     const idx = token.charCodeAt(0) - 65;
     return idx >= 0 && idx < maxRows;
   };

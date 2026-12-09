@@ -154,19 +154,22 @@ export const AdminRoomsPage = () => {
         const parsedRows = Math.min(Math.max(Number(formRows) || 8, 1), 20)
         const parsedCols = Math.min(Math.max(Number(formCols) || 14, 1), 20)
         const lastRowChar = String.fromCharCode(65 + parsedRows - 1)
-        const parseRowTokens = (raw: string) =>
-            Array.from(
-                new Set(
-                    raw
-                        .split(",")
-                        .map((r) => r.trim().toUpperCase())
-                        .filter(Boolean)
-                )
-            )
-        const vipList = parseRowTokens(formVipRows)
-        const sbList = parseRowTokens(formSweetboxRows)
+        const parseRowInput = (raw: string) => {
+            const cleaned = raw.trim().toUpperCase()
+            if (!cleaned) return { rows: [] as string[], hasInvalidChar: false }
+            const hasInvalidChar = /[^A-Z,;\s]/.test(cleaned)
+            const rows = Array.from(new Set(cleaned.match(/[A-Z]/g) || []))
+            return { rows, hasInvalidChar }
+        }
+        const parsedVip = parseRowInput(formVipRows)
+        const parsedSb = parseRowInput(formSweetboxRows)
+        if (parsedVip.hasInvalidChar || parsedSb.hasInvalidChar) {
+            setError("Ký hiệu hàng ghế chỉ được nhập chữ cái (VD: F,G hoặc FG).")
+            return
+        }
+        const vipList = parsedVip.rows
+        const sbList = parsedSb.rows
         const isValidRowToken = (t: string) => {
-            if (!/^[A-Z]$/.test(t)) return false
             const idx = t.charCodeAt(0) - 65
             return idx >= 0 && idx < parsedRows
         }
@@ -274,14 +277,8 @@ export const AdminRoomsPage = () => {
 
     const rowsCount = Math.min(Number(formRows) || 8, 20)
     const colsCount = Math.min(Number(formCols) || 14, 20)
-    const vipRowLetters = formVipRows
-        .split(",")
-        .map((row) => row.trim().toUpperCase())
-        .filter(Boolean)
-    const sweetboxRowLetters = formSweetboxRows
-        .split(",")
-        .map((row) => row.trim().toUpperCase())
-        .filter(Boolean)
+    const vipRowLetters = Array.from(new Set(formVipRows.toUpperCase().match(/[A-Z]/g) || []))
+    const sweetboxRowLetters = Array.from(new Set(formSweetboxRows.toUpperCase().match(/[A-Z]/g) || []))
     const rowLabels = Array.from({ length: rowsCount }, (_, index) =>
         String.fromCharCode(65 + index)
     )
